@@ -13,6 +13,8 @@ from app.models.sale_item import SaleItem
 from app.models.payment import Payment
 from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
+from app.models.expense import Expense
+from app.models.audit_log import AuditLog
 
 __all__ = [
     "Business",
@@ -29,4 +31,6 @@ __all__ = [
     "Payment",
     "Purchase",
     "PurchaseItem",
+    "Expense",
+    "AuditLog",
 ]
