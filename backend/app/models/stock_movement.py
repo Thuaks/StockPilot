@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     String,
     Text,
@@ -22,6 +23,12 @@ class StockMovement(Base):
     __tablename__ = "stock_movements"
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "product_id"],
+            ["products.business_id", "products.id"],
+            name="fk_stock_movements_business_product",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
             "movement_type IN ('IN', 'OUT', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT')",
             name="ck_stock_movements_type",
@@ -50,7 +57,6 @@ class StockMovement(Base):
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
     )
 
@@ -71,13 +77,24 @@ class StockMovement(Base):
         server_default="0.00",
     )
 
-    reference: Mapped[str | None] = mapped_column(
-        String(100),
+    reference_type: Mapped[str | None] = mapped_column(
+        String(30),
+        nullable=True,
+    )
+
+    reference_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
         nullable=True,
     )
 
     notes: Mapped[str | None] = mapped_column(
         Text,
+        nullable=True,
+    )
+
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
 
