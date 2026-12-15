@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Numeric,
@@ -27,6 +28,23 @@ class Product(Base):
             "business_id",
             "sku",
             name="uq_products_business_sku",
+        ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_products_business_id_id",
+        ),
+        CheckConstraint(
+            "cost_price >= 0",
+            name="ck_products_cost_price_non_negative",
+        ),
+        CheckConstraint(
+            "selling_price >= 0",
+            name="ck_products_selling_price_non_negative",
+        ),
+        CheckConstraint(
+            "reorder_level >= 0",
+            name="ck_products_reorder_level_non_negative",
         ),
     )
 
@@ -63,7 +81,7 @@ class Product(Base):
         nullable=True,
     )
 
-    unit: Mapped[str] = mapped_column(
+    unit_of_measure: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
         default="piece",
@@ -78,6 +96,13 @@ class Product(Base):
     selling_price: Mapped[Decimal] = mapped_column(
         Numeric(14, 2),
         nullable=False,
+    )
+
+    reorder_level: Mapped[Decimal] = mapped_column(
+        Numeric(14, 3),
+        nullable=False,
+        default=Decimal("0.000"),
+        server_default="0.000",
     )
 
     is_active: Mapped[bool] = mapped_column(

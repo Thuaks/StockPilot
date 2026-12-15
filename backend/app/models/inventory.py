@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     Uuid,
     UniqueConstraint,
@@ -26,8 +27,14 @@ class Inventory(Base):
             "product_id",
             name="uq_inventory_business_product",
         ),
+        ForeignKeyConstraint(
+            ["business_id", "product_id"],
+            ["products.business_id", "products.id"],
+            name="fk_inventory_business_product",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
-            "quantity >= 0",
+            "quantity_on_hand >= 0",
             name="ck_inventory_quantity_nonnegative",
         ),
         CheckConstraint(
@@ -50,15 +57,14 @@ class Inventory(Base):
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
     )
 
-    quantity: Mapped[Decimal] = mapped_column(
+    quantity_on_hand: Mapped[Decimal] = mapped_column(
         Numeric(14, 3),
         nullable=False,
         default=Decimal("0.000"),
-        server_default="0",
+        server_default="0.000",
     )
 
     average_cost: Mapped[Decimal] = mapped_column(
