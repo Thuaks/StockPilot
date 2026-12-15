@@ -11,6 +11,8 @@ from app.models.customer import Customer
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.payment import Payment
+from app.models.purchase import Purchase
+from app.models.purchase_item import PurchaseItem
 
 __all__ = [
     "Business",
@@ -25,4 +27,6 @@ __all__ = [
     "Sale",
     "SaleItem",
     "Payment",
+    "Purchase",
+    "PurchaseItem",
 ]
