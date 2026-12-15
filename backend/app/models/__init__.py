@@ -8,7 +8,9 @@ from app.models.inventory import Inventory
 from app.models.stock_movement import StockMovement
 from app.models.supplier import Supplier
 from app.models.customer import Customer
-
+from app.models.sale import Sale
+from app.models.sale_item import SaleItem
+from app.models.payment import Payment
 
 __all__ = [
     "Business",
@@ -20,4 +22,7 @@ __all__ = [
     "StockMovement",
     "Supplier",
     "Customer",
+    "Sale",
+    "SaleItem",
+    "Payment",
 ]
