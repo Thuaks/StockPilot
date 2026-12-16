@@ -1,5 +1,7 @@
 
 import uuid
+from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
@@ -12,8 +14,6 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from decimal import Decimal
-from datetime import datetime
 
 from app.db.session import Base
 
@@ -26,6 +26,11 @@ class Sale(Base):
             "business_id",
             "sale_number",
             name="uq_sales_business_sale_number",
+        ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_sales_business_id_id",
         ),
         CheckConstraint(
             "subtotal >= 0",

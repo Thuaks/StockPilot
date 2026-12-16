@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     String,
     Text,
@@ -19,6 +20,18 @@ class SaleItem(Base):
     __tablename__ = "sale_items"
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "sale_id"],
+            ["sales.business_id", "sales.id"],
+            name="fk_sale_items_business_sale",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "product_id"],
+            ["products.business_id", "products.id"],
+            name="fk_sale_items_business_product",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
             "quantity > 0",
             name="ck_sale_items_quantity_positive",
@@ -59,13 +72,11 @@ class SaleItem(Base):
 
     sale_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("sales.id", ondelete="CASCADE"),
         nullable=False,
     )
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("products.id", ondelete="RESTRICT"),
         nullable=False,
     )
 
