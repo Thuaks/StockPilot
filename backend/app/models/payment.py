@@ -1,11 +1,13 @@
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     String,
     Uuid,
@@ -14,13 +16,18 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
-from datetime import datetime
 
 
 class Payment(Base):
     __tablename__ = "payments"
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "sale_id"],
+            ["sales.business_id", "sales.id"],
+            name="fk_payments_business_sale",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
             "amount > 0",
             name="ck_payments_amount_positive",
@@ -49,7 +56,6 @@ class Payment(Base):
 
     sale_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("sales.id", ondelete="CASCADE"),
         nullable=False,
     )
 
