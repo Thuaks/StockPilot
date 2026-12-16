@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     String,
     UniqueConstraint,
@@ -27,6 +28,17 @@ class Purchase(Base):
             "purchase_number",
             name="uq_purchases_business_purchase_number",
         ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_purchases_business_id_id",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "supplier_id"],
+            ["suppliers.business_id", "suppliers.id"],
+            name="fk_purchases_business_supplier",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
             "subtotal >= 0",
             name="ck_purchases_subtotal_non_negative",
@@ -46,20 +58,19 @@ class Purchase(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
+        Uuid(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
+        Uuid(as_uuid=True),
         ForeignKey("businesses.id", ondelete="CASCADE"),
         nullable=False,
     )
 
     supplier_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
-        ForeignKey("suppliers.id", ondelete="RESTRICT"),
+        Uuid(as_uuid=True),
         nullable=False,
     )
 
@@ -103,7 +114,7 @@ class Purchase(Base):
     )
 
     created_by: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
+        Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
