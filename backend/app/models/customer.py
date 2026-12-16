@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -17,6 +18,13 @@ from app.db.session import Base
 
 class Customer(Base):
     __tablename__ = "customers"
+    __table_args__ = (
+    UniqueConstraint(
+        "business_id",
+        "id",
+        name="uq_customers_business_id_id",
+    ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

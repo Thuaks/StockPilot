@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Numeric,
     String,
     UniqueConstraint,
@@ -26,6 +27,12 @@ class Sale(Base):
             "business_id",
             "sale_number",
             name="uq_sales_business_sale_number",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "customer_id"],
+            ["customers.business_id", "customers.id"],
+            name="fk_sales_business_customer",
+            ondelete="SET NULL (customer_id)",
         ),
         UniqueConstraint(
             "business_id",
@@ -75,9 +82,8 @@ class Sale(Base):
     )
 
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("customers.id", ondelete="SET NULL"),
-        nullable=True,
+    Uuid(as_uuid=True),
+    nullable=True,
     )
 
     sale_number: Mapped[str] = mapped_column(

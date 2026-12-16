@@ -14,6 +14,7 @@ from sqlalchemy import (
     Uuid,
     UniqueConstraint,
     func,
+    ForeignKeyConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +29,12 @@ class Product(Base):
             "business_id",
             "sku",
             name="uq_products_business_sku",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "category_id"],
+            ["categories.business_id", "categories.id"],
+            name="fk_products_business_category",
+            ondelete="SET NULL (category_id)",
         ),
         UniqueConstraint(
             "business_id",
@@ -61,9 +68,8 @@ class Product(Base):
     )
 
     category_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("categories.id", ondelete="SET NULL"),
-        nullable=True,
+    Uuid(as_uuid=True),
+    nullable=True,
     )
 
     name: Mapped[str] = mapped_column(
