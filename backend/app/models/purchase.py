@@ -13,6 +13,9 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,6 +41,16 @@ class Purchase(Base):
             ["suppliers.business_id", "suppliers.id"],
             name="fk_purchases_business_supplier",
             ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_purchases_business_purchase_date",
+            "business_id",
+            "purchase_date",
+        ),
+        Index(
+            "ix_purchases_business_supplier",
+            "business_id",
+            "supplier_id",
         ),
         CheckConstraint(
             "subtotal >= 0",

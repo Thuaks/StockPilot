@@ -12,6 +12,9 @@ from sqlalchemy import (
     String,
     Uuid,
     func,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +30,16 @@ class Payment(Base):
             ["sales.business_id", "sales.id"],
             name="fk_payments_business_sale",
             ondelete="CASCADE",
+        ),
+                Index(
+            "ix_payments_business_sale",
+            "business_id",
+            "sale_id",
+        ),
+        Index(
+            "ix_payments_business_payment_date",
+            "business_id",
+            "payment_date",
         ),
         CheckConstraint(
             "amount > 0",

@@ -13,6 +13,9 @@ from sqlalchemy import (
     Text,
     Uuid,
     func,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +31,17 @@ class StockMovement(Base):
             ["products.business_id", "products.id"],
             name="fk_stock_movements_business_product",
             ondelete="CASCADE",
+        ),
+                Index(
+            "ix_stock_movements_business_product_date",
+            "business_id",
+            "product_id",
+            "created_at",
+        ),
+        Index(
+            "ix_stock_movements_business_created_at",
+            "business_id",
+            "created_at",
         ),
         CheckConstraint(
             "movement_type IN ('IN', 'OUT', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT')",

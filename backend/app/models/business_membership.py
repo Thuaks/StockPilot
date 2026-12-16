@@ -11,6 +11,9 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    ForeignKey,
+    Index,
+    String,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +28,10 @@ class BusinessMembership(Base):
             "business_id",
             "user_id",
             name="uq_business_memberships_business_user",
+        ),
+        Index(
+            "ix_business_memberships_user_id",
+            "user_id",
         ),
         CheckConstraint(
             "role IN ('Owner', 'Manager', 'Staff')",

@@ -8,6 +8,9 @@ from sqlalchemy import (
     String,
     Uuid,
     func,
+    ForeignKey,
+    Index,
+    String,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -17,6 +20,18 @@ from app.db.session import Base
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index(
+            "ix_audit_logs_business_created_at",
+            "business_id",
+            "created_at",
+        ),
+        Index(
+            "ix_audit_logs_user_created_at",
+            "user_id",
+            "created_at",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid,

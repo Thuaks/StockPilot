@@ -8,6 +8,9 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Numeric,
     Uuid,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,6 +32,16 @@ class PurchaseItem(Base):
             ["products.business_id", "products.id"],
             name="fk_purchase_items_business_product",
             ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_purchase_items_business_purchase",
+            "business_id",
+            "purchase_id",
+        ),
+        Index(
+            "ix_purchase_items_business_product",
+            "business_id",
+            "product_id",
         ),
         CheckConstraint(
             "quantity > 0",

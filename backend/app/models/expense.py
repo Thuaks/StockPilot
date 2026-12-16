@@ -11,6 +11,9 @@ from sqlalchemy import (
     Text,
     Uuid,
     func,
+    ForeignKey,
+    Index,
+    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +27,13 @@ class Expense(Base):
         Uuid,
         primary_key=True,
         default=uuid.uuid4,
+    )
+    __table_args__ = (
+        Index(
+            "ix_expenses_business_expense_date",
+            "business_id",
+            "expense_date",
+        ),
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(

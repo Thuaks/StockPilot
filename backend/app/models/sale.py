@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
@@ -38,6 +39,16 @@ class Sale(Base):
             "business_id",
             "id",
             name="uq_sales_business_id_id",
+        ),
+        Index(
+            "ix_sales_business_sale_date",
+            "business_id",
+            "sale_date",
+        ),
+        Index(
+            "ix_sales_business_customer",
+            "business_id",
+            "customer_id",
         ),
         CheckConstraint(
             "subtotal >= 0",
@@ -82,8 +93,8 @@ class Sale(Base):
     )
 
     customer_id: Mapped[uuid.UUID | None] = mapped_column(
-    Uuid(as_uuid=True),
-    nullable=True,
+        Uuid(as_uuid=True),
+        nullable=True,
     )
 
     sale_number: Mapped[str] = mapped_column(
