@@ -1,6 +1,7 @@
 
 from app.models.business import Business
 from app.models.user import User
+from app.models.refresh_token import RefreshToken
 from app.models.business_membership import BusinessMembership
 from app.models.category import Category
 from app.models.product import Product
@@ -19,6 +20,7 @@ from app.models.audit_log import AuditLog
 __all__ = [
     "Business",
     "User",
+    "RefreshToken",
     "BusinessMembership",
     "Category",
     "Product",
