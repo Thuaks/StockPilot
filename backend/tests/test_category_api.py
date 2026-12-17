@@ -1,5 +1,6 @@
 
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -7,6 +8,7 @@ from app.core.security import create_access_token, hash_password
 from app.models.business import Business
 from app.models.business_membership import BusinessMembership
 from app.models.category import Category
+from app.models.product import Product
 from app.models.user import User
 
 
@@ -237,6 +239,60 @@ def test_owner_can_delete_category(
 
     deleted_category = db_session.get(Category, category_id)
     assert deleted_category is None
+
+
+def test_deleting_category_preserves_products_and_clears_category_reference(
+    client,
+    db_session,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    category = Category(
+        business_id=business.id,
+        name="Electronics",
+    )
+
+    db_session.add(category)
+    db_session.flush()
+
+    product = Product(
+        business_id=business.id,
+        category_id=category.id,
+        name="Wireless Mouse",
+        sku="WM-001",
+        cost_price=Decimal("500.00"),
+        selling_price=Decimal("850.00"),
+    )
+
+    db_session.add(product)
+    db_session.flush()
+
+    product_id = product.id
+    category_id = category.id
+
+    response = client.delete(
+        f"/api/v1/categories/{category_id}",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 204
+
+    db_session.expire_all()
+
+    deleted_category = db_session.get(Category, category_id)
+    remaining_product = db_session.get(Product, product_id)
+
+    assert deleted_category is None
+    assert remaining_product is not None
+    assert remaining_product.category_id is None
+    assert remaining_product.name == "Wireless Mouse"
+    assert remaining_product.sku == "WM-001"
 
 
 def test_duplicate_category_name_is_rejected(
