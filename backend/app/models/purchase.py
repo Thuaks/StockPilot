@@ -8,16 +8,14 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
     Uuid,
     func,
-    ForeignKeyConstraint,
-    Index,
-    Numeric,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
@@ -136,4 +134,11 @@ class Purchase(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    )
+
+    items: Mapped[list["PurchaseItem"]] = relationship(
+        "PurchaseItem",
+        back_populates="purchase",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )

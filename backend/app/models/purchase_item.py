@@ -6,13 +6,11 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
-    Numeric,
-    Uuid,
-    ForeignKeyConstraint,
     Index,
     Numeric,
+    Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
@@ -107,4 +105,9 @@ class PurchaseItem(Base):
     line_total: Mapped[Decimal] = mapped_column(
         Numeric(14, 2),
         nullable=False,
+    )
+
+    purchase: Mapped["Purchase"] = relationship(
+        "Purchase",
+        back_populates="items",
     )
