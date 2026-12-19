@@ -1,6 +1,8 @@
+from datetime import datetime, timedelta, timezone
 
-from datetime import timedelta
+import jwt
 
+from app.core.config import settings
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -52,6 +54,21 @@ def test_expired_access_token_is_rejected():
     token = create_access_token(
         "test-user-123",
         expires_delta=timedelta(seconds=-1),
+    )
+
+    assert decode_access_token(token) is None
+
+
+def test_wrong_token_type_is_rejected():
+    token = jwt.encode(
+        {
+            "sub": "test-user-123",
+            "type": "refresh",
+            "iat": datetime.now(timezone.utc),
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
     )
 
     assert decode_access_token(token) is None
