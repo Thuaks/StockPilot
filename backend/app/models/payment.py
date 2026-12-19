@@ -8,15 +8,13 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     Uuid,
     func,
-    ForeignKeyConstraint,
-    Index,
-    Numeric,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
@@ -31,7 +29,7 @@ class Payment(Base):
             name="fk_payments_business_sale",
             ondelete="CASCADE",
         ),
-                Index(
+        Index(
             "ix_payments_business_sale",
             "business_id",
             "sale_id",
@@ -104,4 +102,9 @@ class Payment(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    )
+
+    sale: Mapped["Sale"] = relationship(
+        "Sale",
+        back_populates="payments",
     )
