@@ -1,19 +1,20 @@
+
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
-    ForeignKey,
-    Index,
-    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,17 +24,31 @@ from app.db.session import Base
 class Expense(Base):
     __tablename__ = "expenses"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
-        primary_key=True,
-        default=uuid.uuid4,
-    )
     __table_args__ = (
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_expenses_business_id_id",
+        ),
+        CheckConstraint(
+            "amount > 0",
+            name="ck_expenses_amount_positive",
+        ),
+        CheckConstraint(
+            "payment_method IN ('Cash', 'M-Pesa', 'Card', 'Bank')",
+            name="ck_expenses_payment_method",
+        ),
         Index(
             "ix_expenses_business_expense_date",
             "business_id",
             "expense_date",
         ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        primary_key=True,
+        default=uuid.uuid4,
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(
@@ -76,5 +91,12 @@ class Expense(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
         nullable=False,
     )
