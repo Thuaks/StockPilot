@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -30,6 +30,15 @@ router = APIRouter(
     prefix="/suppliers",
     tags=["Suppliers"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client's IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -84,6 +93,7 @@ def retrieve_supplier(
 )
 def create_new_supplier(
     payload: SupplierCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -98,6 +108,8 @@ def create_new_supplier(
         email=payload.email,
         phone=payload.phone,
         address=payload.address,
+        actor_user_id=membership.user_id,
+        ip_address=get_request_ip(request),
     )
 
 
@@ -108,6 +120,7 @@ def create_new_supplier(
 def update_existing_supplier(
     supplier_id: UUID,
     payload: SupplierUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -123,6 +136,8 @@ def update_existing_supplier(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SupplierNotFoundError as exc:
@@ -138,6 +153,7 @@ def update_existing_supplier(
 )
 def delete_existing_supplier(
     supplier_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -150,6 +166,8 @@ def delete_existing_supplier(
             db=db,
             business_id=membership.business_id,
             supplier_id=supplier_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SupplierNotFoundError as exc:
