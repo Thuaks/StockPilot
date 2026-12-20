@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from sqlalchemy.exc import IntegrityError
 from app.models.business import Business
 from app.models.inventory import Inventory
 from app.models.product import Product
@@ -1086,3 +1087,81 @@ def test_cancelled_purchase_does_not_create_stock_movements(
         reference_type="purchase",
         reference_id=purchase.id,
     ).count() == 0
+
+    
+def test_create_purchase_handles_database_duplicate_purchase_number(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+    monkeypatch,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+    product = create_product(business)
+
+    existing_purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, product),
+    )
+
+    # Simulate a race condition: the initial duplicate check misses
+    # the existing purchase, but the database catches the duplicate.
+    monkeypatch.setattr(
+        "app.services.purchase.purchase_repository.get_purchase_by_number",
+        lambda *args, **kwargs: None,
+    )
+
+    duplicate_data = purchase_data(
+        supplier,
+        product,
+        purchase_number=existing_purchase.purchase_number,
+    )
+
+    with pytest.raises(PurchaseNumberConflictError):
+        create_purchase(
+            db_session,
+            business.id,
+            user.id,
+            duplicate_data,
+        )
+
+
+def test_create_purchase_does_not_hide_other_integrity_errors(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+    monkeypatch,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+    product = create_product(business)
+
+    def raise_unrelated_integrity_error(*args, **kwargs):
+        raise IntegrityError(
+            "INSERT INTO purchases",
+            {},
+            Exception("Unrelated database constraint violation"),
+        )
+
+    monkeypatch.setattr(
+        "app.services.purchase.purchase_repository.create_purchase",
+        raise_unrelated_integrity_error,
+    )
+
+    with pytest.raises(IntegrityError):
+        create_purchase(
+            db_session,
+            business.id,
+            user.id,
+            purchase_data(supplier, product),
+        )

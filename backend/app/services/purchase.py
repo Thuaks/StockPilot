@@ -16,6 +16,21 @@ from app.services.inventory import (
 
 
 CENT = Decimal("0.01")
+PURCHASE_NUMBER_CONSTRAINT = "uq_purchases_business_purchase_number"
+
+
+def _is_purchase_number_unique_violation(exc: IntegrityError) -> bool:
+    """Check whether an integrity error is caused by a duplicate purchase number."""
+
+    diagnostics = getattr(exc.orig, "diag", None)
+
+    constraint_name = getattr(
+        diagnostics,
+        "constraint_name",
+        None,
+    )
+
+    return constraint_name == PURCHASE_NUMBER_CONSTRAINT
 
 
 class PurchaseNotFoundError(Exception):
@@ -244,12 +259,15 @@ def create_purchase(
             business_id,
             purchase.id,
         )
-
     except IntegrityError as exc:
         db.rollback()
-        raise PurchaseNumberConflictError(
-            "A purchase with this number already exists."
-        ) from exc
+
+        if _is_purchase_number_unique_violation(exc):
+            raise PurchaseNumberConflictError(
+                "A purchase with this number already exists."
+            ) from exc
+
+        raise
 
     except Exception:
         db.rollback()
