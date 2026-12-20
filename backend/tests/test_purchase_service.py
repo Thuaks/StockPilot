@@ -323,14 +323,18 @@ def test_purchase_listing_is_business_scoped(
         purchase_data(foreign_supplier, foreign_product),
     )
 
-    purchases = get_purchases(
+    result = get_purchases(
         db_session,
         business.id,
     )
 
-    assert len(purchases) == 1
-    assert purchases[0].id == first_purchase.id
-    assert purchases[0].id != second_purchase.id
+    assert result.total == 1
+    assert result.page == 1
+    assert result.page_size == 20
+    assert result.pages == 1
+    assert len(result.items) == 1
+    assert result.items[0].id == first_purchase.id
+    assert result.items[0].id != second_purchase.id
 
 
 def test_update_draft_purchase_successfully(

@@ -1,14 +1,16 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
     get_current_membership,
     require_roles,
 )
+from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.db.session import get_db
 from app.models.business_membership import BusinessMembership
+from app.schemas.pagination import PaginatedResponse
 from app.schemas.purchase import (
     PurchaseCreate,
     PurchaseReceiveRequest,
@@ -43,9 +45,15 @@ router = APIRouter(
 
 @router.get(
     "",
-    response_model=list[PurchaseResponse],
+    response_model=PaginatedResponse[PurchaseResponse],
 )
 def list_purchases(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(
+        default=DEFAULT_PAGE_SIZE,
+        ge=1,
+        le=MAX_PAGE_SIZE,
+    ),
     membership: BusinessMembership = Depends(
         get_current_membership
     ),
@@ -56,6 +64,8 @@ def list_purchases(
     return get_purchases(
         db=db,
         business_id=membership.business_id,
+        page=page,
+        page_size=page_size,
     )
 
 

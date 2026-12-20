@@ -1,4 +1,3 @@
-
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
@@ -9,6 +8,8 @@ from app.models.purchase import Purchase
 from app.repositories import product as product_repository
 from app.repositories import purchase as purchase_repository
 from app.repositories import supplier as supplier_repository
+from app.schemas.pagination import PaginatedResponse
+from app.schemas.purchase import PurchaseResponse
 from app.services.inventory import (
     InventoryProductNotFoundError,
     _perform_stock_movement,
@@ -141,12 +142,23 @@ def _validate_product(
 def get_purchases(
     db: Session,
     business_id: UUID,
-) -> list[Purchase]:
-    """Retrieve all purchases belonging to a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> PaginatedResponse[PurchaseResponse]:
+    """Retrieve a paginated list of purchases belonging to a business."""
 
-    return purchase_repository.get_purchases(
+    purchases, total = purchase_repository.get_purchases(
         db,
         business_id,
+        page=page,
+        page_size=page_size,
+    )
+
+    return PaginatedResponse[PurchaseResponse].create(
+        items=purchases,
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

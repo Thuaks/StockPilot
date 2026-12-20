@@ -1,10 +1,10 @@
-
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.pagination import get_offset
 from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 
@@ -12,17 +12,32 @@ from app.models.purchase_item import PurchaseItem
 def get_purchases(
     db: Session,
     business_id: UUID,
-) -> list[Purchase]:
-    """Retrieve all purchases belonging to a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[Purchase], int]:
+    """Retrieve a paginated list of purchases belonging to a business."""
+
+    filters = Purchase.business_id == business_id
+
+    total = db.scalar(
+        select(func.count(Purchase.id)).where(filters)
+    ) or 0
 
     statement = (
         select(Purchase)
         .options(selectinload(Purchase.items))
-        .where(Purchase.business_id == business_id)
-        .order_by(Purchase.purchase_date.desc())
+        .where(filters)
+        .order_by(
+            Purchase.purchase_date.desc(),
+            Purchase.id.desc(),
+        )
+        .offset(get_offset(page, page_size))
+        .limit(page_size)
     )
 
-    return list(db.scalars(statement).all())
+    purchases = list(db.scalars(statement).all())
+
+    return purchases, total
 
 
 def get_purchase_by_id(
