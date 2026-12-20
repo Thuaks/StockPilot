@@ -5,11 +5,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.pagination import DEFAULT_PAGE_SIZE
 from app.models.inventory import Inventory
 from app.models.product import Product
 from app.models.stock_movement import StockMovement
 from app.repositories import inventory as inventory_repository
 from app.repositories import stock_movement as movement_repository
+from app.schemas.inventory import StockMovementResponse
+from app.schemas.pagination import PaginatedResponse
 
 
 CENT = Decimal("0.01")
@@ -58,17 +61,24 @@ def get_stock_movements(
     db: Session,
     business_id: UUID,
     product_id: UUID | None = None,
-    limit: int = 100,
-    offset: int = 0,
-) -> list[StockMovement]:
-    """Retrieve stock movement history for a business."""
+    page: int = 1,
+    page_size: int = DEFAULT_PAGE_SIZE,
+) -> PaginatedResponse[StockMovementResponse]:
+    """Retrieve paginated stock movement history."""
 
-    return movement_repository.get_stock_movements(
+    movements, total = movement_repository.get_stock_movements(
         db,
         business_id,
         product_id,
-        limit,
-        offset,
+        page,
+        page_size,
+    )
+
+    return PaginatedResponse[StockMovementResponse].create(
+        items=movements,
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -166,8 +176,6 @@ def _perform_stock_movement(
         new_quantity = current_quantity + quantity
 
         if unit_cost is None:
-            # Use the existing average cost when stock exists.
-            # For an empty inventory, use the product's recorded cost.
             unit_cost = (
                 current_average_cost
                 if current_quantity > ZERO
@@ -195,8 +203,6 @@ def _perform_stock_movement(
             )
 
         new_quantity = current_quantity - quantity
-
-        # Outgoing movements retain the existing average cost.
         new_average_cost = current_average_cost
         unit_cost = current_average_cost
 

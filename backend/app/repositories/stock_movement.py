@@ -1,9 +1,10 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.pagination import get_offset
 from app.models.stock_movement import StockMovement
 
 
@@ -11,28 +12,34 @@ def get_stock_movements(
     db: Session,
     business_id: UUID,
     product_id: UUID | None = None,
-    limit: int = 100,
-    offset: int = 0,
-) -> list[StockMovement]:
-    """Retrieve stock movement history for a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[StockMovement], int]:
+    """Retrieve paginated stock movement history for a business."""
 
-    statement = select(StockMovement).where(
-        StockMovement.business_id == business_id,
-    )
+    filters = [StockMovement.business_id == business_id]
 
     if product_id is not None:
-        statement = statement.where(
-            StockMovement.product_id == product_id,
-        )
+        filters.append(StockMovement.product_id == product_id)
+
+    total = db.scalar(
+        select(func.count(StockMovement.id)).where(*filters)
+    ) or 0
 
     statement = (
-        statement
-        .order_by(StockMovement.created_at.desc())
-        .offset(offset)
-        .limit(limit)
+        select(StockMovement)
+        .where(*filters)
+        .order_by(
+            StockMovement.created_at.desc(),
+            StockMovement.id.desc(),
+        )
+        .offset(get_offset(page, page_size))
+        .limit(page_size)
     )
 
-    return list(db.scalars(statement).all())
+    movements = list(db.scalars(statement).all())
+
+    return movements, total
 
 
 def create_stock_movement(

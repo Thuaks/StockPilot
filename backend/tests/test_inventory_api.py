@@ -530,9 +530,16 @@ def test_business_member_can_view_stock_movement_history(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["product_id"] == str(product.id)
-    assert response.json()[0]["movement_type"] == "IN"
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["page"] == 1
+    assert data["page_size"] == 20
+    assert data["pages"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["product_id"] == str(product.id)
+    assert data["items"][0]["movement_type"] == "IN"
 
 
 def test_stock_movement_history_supports_pagination(
@@ -566,12 +573,45 @@ def test_stock_movement_history_supports_pagination(
     db_session.flush()
 
     response = client.get(
-        "/api/v1/inventory/movements?limit=2&offset=0",
+        "/api/v1/inventory/movements",
+        params={"page": 1, "page_size": 2},
         headers=authenticated_headers(user, business),
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 2
+
+    first_page = response.json()
+
+    assert first_page["total"] == 3
+    assert first_page["page"] == 1
+    assert first_page["page_size"] == 2
+    assert first_page["pages"] == 2
+    assert len(first_page["items"]) == 2
+
+    second_response = client.get(
+        "/api/v1/inventory/movements",
+        params={"page": 2, "page_size": 2},
+        headers=authenticated_headers(user, business),
+    )
+
+    assert second_response.status_code == 200
+
+    second_page = second_response.json()
+
+    assert second_page["total"] == 3
+    assert second_page["page"] == 2
+    assert second_page["page_size"] == 2
+    assert second_page["pages"] == 2
+    assert len(second_page["items"]) == 1
+
+    first_page_ids = {
+        movement["id"] for movement in first_page["items"]
+    }
+    second_page_ids = {
+        movement["id"] for movement in second_page["items"]
+    }
+
+    assert first_page_ids.isdisjoint(second_page_ids)
 
 
 def test_invalid_stock_quantity_returns_422(

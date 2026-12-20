@@ -8,6 +8,7 @@ from app.api.dependencies import (
     get_current_membership,
     require_roles,
 )
+from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.db.session import get_db
 from app.models.business_membership import BusinessMembership
 from app.schemas.inventory import (
@@ -18,6 +19,7 @@ from app.schemas.inventory import (
     StockOperationResponse,
     StockOutRequest,
 )
+from app.schemas.pagination import PaginatedResponse
 from app.services.inventory import (
     InsufficientStockError,
     InventoryProductNotFoundError,
@@ -56,25 +58,29 @@ def list_inventory(
 
 @router.get(
     "/movements",
-    response_model=list[StockMovementResponse],
+    response_model=PaginatedResponse[StockMovementResponse],
 )
 def list_stock_movements(
     product_id: UUID | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(
+        default=DEFAULT_PAGE_SIZE,
+        ge=1,
+        le=MAX_PAGE_SIZE,
+    ),
     membership: BusinessMembership = Depends(
         get_current_membership
     ),
     db: Session = Depends(get_db),
 ):
-    """List stock movements with optional product filtering."""
+    """List paginated stock movements with optional product filtering."""
 
     return get_stock_movements(
         db=db,
         business_id=membership.business_id,
         product_id=product_id,
-        limit=limit,
-        offset=offset,
+        page=page,
+        page_size=page_size,
     )
 
 

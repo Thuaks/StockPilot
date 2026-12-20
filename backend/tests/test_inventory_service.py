@@ -236,8 +236,9 @@ def test_stock_out_rejects_insufficient_stock(
     )
 
     assert inventory.quantity_on_hand == Decimal("5.000")
-    assert len(movements) == 1
-    assert movements[0].movement_type == "IN"
+    assert movements.total == 1
+    assert len(movements.items) == 1
+    assert movements.items[0].movement_type == "IN"
 
 
 def test_stock_out_rejects_product_without_inventory(
@@ -265,11 +266,14 @@ def test_stock_out_rejects_product_without_inventory(
         product.id,
     ) is None
 
-    assert get_stock_movements(
+    movements = get_stock_movements(
         db_session,
         business.id,
         product.id,
-    ) == []
+    )
+
+    assert movements.items == []
+    assert movements.total == 0
 
 
 def test_stock_adjustment_increase_uses_existing_average_cost(
@@ -443,13 +447,14 @@ def test_stock_adjustment_decrease_rejects_insufficient_stock(
 
     assert inventory.quantity_on_hand == Decimal("5.000")
 
-    assert len(
-        get_stock_movements(
-            db_session,
-            business.id,
-            product.id,
-        )
-    ) == 1
+    movements = get_stock_movements(
+        db_session,
+        business.id,
+        product.id,
+    )
+
+    assert len(movements.items) == 1
+    assert movements.total == 1
 
 
 def test_stock_operations_reject_product_from_another_business(
@@ -599,23 +604,42 @@ def test_stock_movement_history_supports_filtering_and_pagination(
         db_session,
         business.id,
         product.id,
-        limit=2,
-        offset=0,
+        page=1,
+        page_size=2,
     )
 
     next_movements = get_stock_movements(
         db_session,
         business.id,
         product.id,
-        limit=2,
-        offset=2,
+        page=2,
+        page_size=2,
     )
 
-    assert len(all_movements) == 3
-    assert len(limited_movements) == 2
-    assert len(next_movements) == 1
+    assert all_movements.total == 3
+    assert all_movements.pages == 1
+    assert len(all_movements.items) == 3
+
+    assert limited_movements.total == 3
+    assert limited_movements.page == 1
+    assert limited_movements.page_size == 2
+    assert limited_movements.pages == 2
+    assert len(limited_movements.items) == 2
+
+    assert next_movements.total == 3
+    assert next_movements.page == 2
+    assert len(next_movements.items) == 1
+
+    first_page_ids = {
+        movement.id for movement in limited_movements.items
+    }
+    second_page_ids = {
+        movement.id for movement in next_movements.items
+    }
+
+    assert first_page_ids.isdisjoint(second_page_ids)
 
     assert all(
         movement.business_id == business.id
-        for movement in all_movements
+        for movement in all_movements.items
     )
