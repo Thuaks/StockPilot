@@ -9,6 +9,7 @@ from app.api.dependencies import (
     get_current_membership,
     require_roles,
 )
+from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.db.session import get_db
 from app.models.business_membership import BusinessMembership
 from app.schemas.expense import (
@@ -16,6 +17,7 @@ from app.schemas.expense import (
     ExpenseResponse,
     ExpenseUpdate,
 )
+from app.schemas.pagination import PaginatedResponse
 from app.services.expense import (
     ExpenseNotFoundError,
     create_expense,
@@ -34,20 +36,22 @@ router = APIRouter(
 
 @router.get(
     "",
-    response_model=list[ExpenseResponse],
+    response_model=PaginatedResponse[ExpenseResponse],
 )
 def list_expenses(
     category: str | None = Query(default=None, min_length=1, max_length=100),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=500),
-    membership: BusinessMembership = Depends(
-        get_current_membership
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(
+        default=DEFAULT_PAGE_SIZE,
+        ge=1,
+        le=MAX_PAGE_SIZE,
     ),
+    membership: BusinessMembership = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ):
-    """List expenses belonging to the selected business."""
+    """List paginated expenses belonging to the selected business."""
 
     if category is not None:
         category = category.strip()
@@ -74,8 +78,8 @@ def list_expenses(
         category=category,
         start_date=start_date,
         end_date=end_date,
-        skip=skip,
-        limit=limit,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -85,9 +89,7 @@ def list_expenses(
 )
 def retrieve_expense(
     expense_id: UUID,
-    membership: BusinessMembership = Depends(
-        get_current_membership
-    ),
+    membership: BusinessMembership = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ):
     """Retrieve one expense belonging to the selected business."""
@@ -151,9 +153,7 @@ def update_existing_expense(
             db=db,
             business_id=membership.business_id,
             expense_id=expense_id,
-            update_data=payload.model_dump(
-                exclude_unset=True
-            ),
+            update_data=payload.model_dump(exclude_unset=True),
         )
 
     except ExpenseNotFoundError as exc:

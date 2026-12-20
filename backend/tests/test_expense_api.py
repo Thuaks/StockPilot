@@ -183,8 +183,8 @@ def test_business_member_can_list_expenses(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["category"] == "Transport"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["category"] == "Transport"
 
 
 def test_business_member_can_retrieve_expense(
@@ -408,8 +408,8 @@ def test_expense_list_only_returns_selected_business_expenses(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["category"] == "Transport"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["category"] == "Transport"
 
 
 def test_nonexistent_expense_returns_404(
@@ -452,8 +452,8 @@ def test_expense_list_can_filter_by_category(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["category"] == "Transport"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["category"] == "Transport"
 
 
 def test_expense_list_can_filter_by_date_range(
@@ -494,8 +494,8 @@ def test_expense_list_can_filter_by_date_range(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["expense_date"] == "2026-12-15"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["expense_date"] == "2026-12-15"
 
 
 def test_expense_list_supports_pagination(
@@ -527,13 +527,19 @@ def test_expense_list_supports_pagination(
     )
 
     response = client.get(
-        "/api/v1/expenses?skip=1&limit=1",
+        "/api/v1/expenses",
+        params={"page": 2, "page_size": 1},
         headers=authenticated_headers(user, business),
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["expense_date"] == "2026-12-15"
+    data = response.json()
+    assert len(data["items"]) == 1
+    assert data["total"] == 3
+    assert data["page"] == 2
+    assert data["page_size"] == 1
+    assert data["pages"] == 3
+    assert data["items"][0]["expense_date"] == "2026-12-15"
 
 
 def test_expense_list_rejects_invalid_date_range(

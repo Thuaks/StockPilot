@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.models.expense import Expense
 from app.repositories import expense as expense_repository
+from app.schemas.expense import ExpenseResponse
+from app.schemas.pagination import PaginatedResponse
 
 
 class ExpenseNotFoundError(Exception):
@@ -19,19 +21,26 @@ def get_expenses(
     category: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
-    skip: int = 0,
-    limit: int = 100,
-) -> list[Expense]:
-    """Retrieve expenses belonging to a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> PaginatedResponse[ExpenseResponse]:
+    """Retrieve a paginated list of expenses belonging to a business."""
 
-    return expense_repository.get_expenses(
+    expenses, total = expense_repository.get_expenses(
         db=db,
         business_id=business_id,
         category=category,
         start_date=start_date,
         end_date=end_date,
-        skip=skip,
-        limit=limit,
+        page=page,
+        page_size=page_size,
+    )
+
+    return PaginatedResponse[ExpenseResponse].create(
+        items=expenses,
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

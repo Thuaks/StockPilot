@@ -237,7 +237,7 @@ def test_get_expenses_returns_only_business_expenses(
     )
 
     expense_ids = {
-        expense.id for expense in expenses
+        expense.id for expense in expenses.items
     }
 
     assert expense_ids == {
@@ -257,7 +257,7 @@ def test_get_expenses_returns_empty_list_for_business_without_expenses(
         business.id,
     )
 
-    assert expenses == []
+    assert expenses.items == []
 
 
 def test_get_expenses_filters_by_category(
@@ -294,8 +294,8 @@ def test_get_expenses_filters_by_category(
         category="Rent",
     )
 
-    assert len(expenses) == 1
-    assert expenses[0].id == rent.id
+    assert len(expenses.items) == 1
+    assert expenses.items[0].id == rent.id
 
 
 def test_get_expenses_filters_by_date_range(
@@ -343,8 +343,8 @@ def test_get_expenses_filters_by_date_range(
         end_date=date(2026, 12, 15),
     )
 
-    assert len(expenses) == 1
-    assert expenses[0].id == included_expense.id
+    assert len(expenses.items) == 1
+    assert expenses.items[0].id == included_expense.id
 
 
 def test_get_expenses_applies_pagination(
@@ -369,12 +369,12 @@ def test_get_expenses_applies_pagination(
     expenses = get_expenses(
         db_session,
         business.id,
-        skip=1,
-        limit=1,
+        page=2,
+        page_size=1,
     )
 
-    assert len(expenses) == 1
-    assert expenses[0].expense_date == date(2026, 12, 2)
+    assert len(expenses.items) == 1
+    assert expenses.items[0].expense_date == date(2026, 12, 2)
 
 
 def test_update_expense_successfully(

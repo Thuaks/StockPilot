@@ -3,9 +3,10 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.pagination import get_offset
 from app.models.expense import Expense
 
 
@@ -15,41 +16,41 @@ def get_expenses(
     category: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
-    skip: int = 0,
-    limit: int = 100,
-) -> list[Expense]:
-    """Retrieve expenses belonging to a business with optional filters."""
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[Expense], int]:
+    """Retrieve a paginated list of expenses belonging to a business."""
 
-    statement = select(Expense).where(
-        Expense.business_id == business_id,
-    )
+    filters = [Expense.business_id == business_id]
 
     if category is not None:
-        statement = statement.where(
-            Expense.category == category,
-        )
+        filters.append(Expense.category == category)
 
     if start_date is not None:
-        statement = statement.where(
-            Expense.expense_date >= start_date,
-        )
+        filters.append(Expense.expense_date >= start_date)
 
     if end_date is not None:
-        statement = statement.where(
-            Expense.expense_date <= end_date,
-        )
+        filters.append(Expense.expense_date <= end_date)
+
+    total = db.scalar(
+        select(func.count(Expense.id)).where(*filters)
+    ) or 0
 
     statement = (
-        statement
+        select(Expense)
+        .where(*filters)
         .order_by(
             Expense.expense_date.desc(),
             Expense.created_at.desc(),
+            Expense.id.desc(),
         )
-        .offset(skip)
-        .limit(limit)
+        .offset(get_offset(page, page_size))
+        .limit(page_size)
     )
 
-    return list(db.scalars(statement).all())
+    expenses = list(db.scalars(statement).all())
+
+    return expenses, total
 
 
 def get_expense_by_id(
