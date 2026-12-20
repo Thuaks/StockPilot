@@ -4,9 +4,11 @@ import uuid
 
 import pytest
 
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.category import Category
 from app.models.inventory import Inventory
+from app.models.user import User
 from app.services.product import (
     ProductCategoryNotFoundError,
     ProductNotFoundError,
@@ -20,9 +22,23 @@ from app.services.product import (
 
 
 @pytest.fixture
-def create_business(db_session):
-    """Create a test business."""
+def create_user(db_session):
+    def _create_user():
+        user = User(
+            full_name="Product Service User",
+            email=f"{uuid.uuid4()}@example.com",
+            password_hash="test-hash",
+            is_active=True,
+        )
+        db_session.add(user)
+        db_session.flush()
+        return user
 
+    return _create_user
+
+
+@pytest.fixture
+def create_business(db_session):
     def _create_business():
         business = Business(
             name=f"Test Business {uuid.uuid4()}",
@@ -31,10 +47,8 @@ def create_business(db_session):
             currency="KES",
             is_active=True,
         )
-
         db_session.add(business)
         db_session.flush()
-
         return business
 
     return _create_business
@@ -42,18 +56,14 @@ def create_business(db_session):
 
 @pytest.fixture
 def create_category(db_session):
-    """Create a category for a specific business."""
-
     def _create_category(business):
         category = Category(
             business_id=business.id,
             name=f"Electronics {uuid.uuid4()}",
             description="Electronic products",
         )
-
         db_session.add(category)
         db_session.flush()
-
         return category
 
     return _create_category
@@ -61,8 +71,6 @@ def create_category(db_session):
 
 @pytest.fixture
 def product_data():
-    """Provide valid product creation data."""
-
     def _product_data(**overrides):
         data = {
             "name": "Wireless Mouse",
@@ -75,9 +83,7 @@ def product_data():
             "is_active": True,
             "category_id": None,
         }
-
         data.update(overrides)
-
         return data
 
     return _product_data
@@ -85,19 +91,20 @@ def product_data():
 
 def test_create_product_successfully(
     db_session,
+    create_user,
     create_business,
     create_category,
     product_data,
 ):
+    user = create_user()
     business = create_business()
     category = create_category(business)
-
-    data = product_data(category_id=category.id)
 
     product = create_product(
         db_session,
         business.id,
-        data,
+        product_data(category_id=category.id),
+        actor_user_id=user.id,
     )
 
     assert product.id is not None
@@ -107,12 +114,25 @@ def test_create_product_successfully(
     assert product.selling_price == Decimal("850.00")
     assert product.is_active is True
 
+    audit = db_session.query(AuditLog).filter_by(
+        entity_id=product.id,
+        action="PRODUCT_CREATED",
+    ).one()
+
+    assert audit.user_id == user.id
+    assert audit.business_id == business.id
+    assert audit.entity_type == "Product"
+    assert audit.details["name"] == product.name
+    assert audit.details["sku"] == product.sku
+
 
 def test_create_product_rejects_duplicate_sku(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
     data = product_data()
 
@@ -120,25 +140,32 @@ def test_create_product_rejects_duplicate_sku(
         db_session,
         business.id,
         data,
+        actor_user_id=user.id,
     )
+
+    audit_count_before = db_session.query(AuditLog).count()
 
     with pytest.raises(ProductSKUConflictError):
         create_product(
             db_session,
             business.id,
             data,
+            actor_user_id=user.id,
         )
+
+    assert db_session.query(AuditLog).count() == audit_count_before
 
 
 def test_create_product_rejects_category_from_another_business(
     db_session,
+    create_user,
     create_business,
     create_category,
     product_data,
 ):
+    user = create_user()
     business = create_business()
     another_business = create_business()
-
     foreign_category = create_category(another_business)
 
     with pytest.raises(ProductCategoryNotFoundError):
@@ -146,20 +173,24 @@ def test_create_product_rejects_category_from_another_business(
             db_session,
             business.id,
             product_data(category_id=foreign_category.id),
+            actor_user_id=user.id,
         )
 
 
-def test_update_product_successfully(
+def test_update_product_successfully_records_changes(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
 
     product = create_product(
         db_session,
         business.id,
         product_data(),
+        actor_user_id=user.id,
     )
 
     updated_product = update_product(
@@ -170,19 +201,37 @@ def test_update_product_successfully(
             "name": "Wireless Gaming Mouse",
             "selling_price": Decimal("1200.00"),
         },
+        actor_user_id=user.id,
     )
 
     assert updated_product.name == "Wireless Gaming Mouse"
     assert updated_product.selling_price == Decimal("1200.00")
     assert updated_product.cost_price == Decimal("500.00")
 
+    audit = db_session.query(AuditLog).filter_by(
+        entity_id=product.id,
+        action="PRODUCT_UPDATED",
+    ).one()
+
+    assert audit.user_id == user.id
+    assert audit.details["changes"]["name"] == {
+        "old": "Wireless Mouse",
+        "new": "Wireless Gaming Mouse",
+    }
+    assert audit.details["changes"]["selling_price"] == {
+        "old": "850.00",
+        "new": "1200.00",
+    }
+
 
 def test_update_product_can_clear_category(
     db_session,
+    create_user,
     create_business,
     create_category,
     product_data,
 ):
+    user = create_user()
     business = create_business()
     category = create_category(business)
 
@@ -190,6 +239,7 @@ def test_update_product_can_clear_category(
         db_session,
         business.id,
         product_data(category_id=category.id),
+        actor_user_id=user.id,
     )
 
     updated_product = update_product(
@@ -197,6 +247,7 @@ def test_update_product_can_clear_category(
         business.id,
         product.id,
         {"category_id": None},
+        actor_user_id=user.id,
     )
 
     assert updated_product.category_id is None
@@ -204,22 +255,28 @@ def test_update_product_can_clear_category(
 
 def test_update_product_rejects_duplicate_sku(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
 
     first_product = create_product(
         db_session,
         business.id,
         product_data(sku="SKU-001"),
+        actor_user_id=user.id,
     )
 
     second_product = create_product(
         db_session,
         business.id,
         product_data(sku="SKU-002"),
+        actor_user_id=user.id,
     )
+
+    audit_count_before = db_session.query(AuditLog).count()
 
     with pytest.raises(ProductSKUConflictError):
         update_product(
@@ -227,14 +284,19 @@ def test_update_product_rejects_duplicate_sku(
             business.id,
             second_product.id,
             {"sku": first_product.sku},
+            actor_user_id=user.id,
         )
+
+    assert db_session.query(AuditLog).count() == audit_count_before
 
 
 def test_product_cannot_be_accessed_from_another_business(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
     another_business = create_business()
 
@@ -242,6 +304,7 @@ def test_product_cannot_be_accessed_from_another_business(
         db_session,
         business.id,
         product_data(),
+        actor_user_id=user.id,
     )
 
     with pytest.raises(ProductNotFoundError):
@@ -266,17 +329,20 @@ def test_get_product_rejects_nonexistent_product(
         )
 
 
-def test_deactivate_product_preserves_inventory_and_product_history(
+def test_deactivate_product_preserves_inventory_and_records_audit(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
 
     product = create_product(
         db_session,
         business.id,
         product_data(),
+        actor_user_id=user.id,
     )
 
     inventory = Inventory(
@@ -285,7 +351,6 @@ def test_deactivate_product_preserves_inventory_and_product_history(
         quantity_on_hand=Decimal("25.000"),
         average_cost=Decimal("500.00"),
     )
-
     db_session.add(inventory)
     db_session.flush()
 
@@ -293,11 +358,11 @@ def test_deactivate_product_preserves_inventory_and_product_history(
         db_session,
         business.id,
         product.id,
+        actor_user_id=user.id,
     )
 
     assert deactivated_product.is_active is False
 
-    # Normal product retrieval excludes inactive products.
     with pytest.raises(ProductNotFoundError):
         get_product(
             db_session,
@@ -305,7 +370,6 @@ def test_deactivate_product_preserves_inventory_and_product_history(
             product.id,
         )
 
-    # Inactive products remain available when explicitly requested.
     preserved_product = get_product(
         db_session,
         business.id,
@@ -316,7 +380,6 @@ def test_deactivate_product_preserves_inventory_and_product_history(
     assert preserved_product.id == product.id
     assert preserved_product.is_active is False
 
-    # Inventory remains untouched.
     preserved_inventory = db_session.get(
         Inventory,
         inventory.id,
@@ -326,30 +389,47 @@ def test_deactivate_product_preserves_inventory_and_product_history(
     assert preserved_inventory.product_id == product.id
     assert preserved_inventory.quantity_on_hand == Decimal("25.000")
 
+    audit = db_session.query(AuditLog).filter_by(
+        entity_id=product.id,
+        action="PRODUCT_DEACTIVATED",
+    ).one()
+
+    assert audit.user_id == user.id
+    assert audit.business_id == business.id
+    assert audit.details["is_active"] == {
+        "old": True,
+        "new": False,
+    }
+
 
 def test_product_listing_excludes_inactive_products_by_default(
     db_session,
+    create_user,
     create_business,
     product_data,
 ):
+    user = create_user()
     business = create_business()
 
     active_product = create_product(
         db_session,
         business.id,
         product_data(name="Active Product"),
+        actor_user_id=user.id,
     )
 
     inactive_product = create_product(
         db_session,
         business.id,
         product_data(name="Inactive Product"),
+        actor_user_id=user.id,
     )
 
     deactivate_product(
         db_session,
         business.id,
         inactive_product.id,
+        actor_user_id=user.id,
     )
 
     active_products = get_products(

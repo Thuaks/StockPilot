@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -31,6 +31,15 @@ router = APIRouter(
     prefix="/products",
     tags=["Products"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client's IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -87,6 +96,7 @@ def retrieve_product(
 )
 def create_new_product(
     payload: ProductCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -99,6 +109,8 @@ def create_new_product(
             db=db,
             business_id=membership.business_id,
             product_data=payload.model_dump(),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except ProductCategoryNotFoundError as exc:
@@ -121,6 +133,7 @@ def create_new_product(
 def update_existing_product(
     product_id: UUID,
     payload: ProductUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -136,6 +149,8 @@ def update_existing_product(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except ProductNotFoundError as exc:
@@ -163,6 +178,7 @@ def update_existing_product(
 )
 def deactivate_existing_product(
     product_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -175,6 +191,8 @@ def deactivate_existing_product(
             db=db,
             business_id=membership.business_id,
             product_id=product_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except ProductNotFoundError as exc:

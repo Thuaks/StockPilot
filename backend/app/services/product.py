@@ -1,4 +1,5 @@
 
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -7,6 +8,25 @@ from sqlalchemy.orm import Session
 from app.models.product import Product
 from app.repositories import category as category_repository
 from app.repositories import product as product_repository
+from app.services.audit import create_audit_log
+
+
+PRODUCT_SKU_CONSTRAINT = "uq_products_business_sku"
+
+
+def _is_product_sku_unique_violation(
+    exc: IntegrityError,
+) -> bool:
+    """Check whether an integrity error is caused by a duplicate SKU."""
+
+    diagnostics = getattr(exc.orig, "diag", None)
+    constraint_name = getattr(
+        diagnostics,
+        "constraint_name",
+        None,
+    )
+
+    return constraint_name == PRODUCT_SKU_CONSTRAINT
 
 
 class ProductSKUConflictError(Exception):
@@ -19,6 +39,28 @@ class ProductNotFoundError(Exception):
 
 class ProductCategoryNotFoundError(Exception):
     """Raised when a category does not exist in a business."""
+
+
+AUDITABLE_PRODUCT_FIELDS = {
+    "name",
+    "sku",
+    "description",
+    "unit_of_measure",
+    "cost_price",
+    "selling_price",
+    "reorder_level",
+    "category_id",
+    "is_active",
+}
+
+
+def _audit_value(value):
+    """Convert product values into JSON-compatible values."""
+
+    if isinstance(value, (Decimal, UUID)):
+        return str(value)
+
+    return value
 
 
 def get_products(
@@ -51,9 +93,7 @@ def get_product(
     )
 
     if product is None:
-        raise ProductNotFoundError(
-            "Product not found."
-        )
+        raise ProductNotFoundError("Product not found.")
 
     return product
 
@@ -84,8 +124,11 @@ def create_product(
     db: Session,
     business_id: UUID,
     product_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Product:
-    """Create a product for a business."""
+    """Create a product and record the action in the same transaction."""
 
     validate_category(
         db,
@@ -111,17 +154,38 @@ def create_product(
             product_data,
         )
 
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="PRODUCT_CREATED",
+            entity_type="Product",
+            entity_id=product.id,
+            details={
+                "name": product.name,
+                "sku": product.sku,
+            },
+            ip_address=ip_address,
+        )
+
         db.commit()
         db.refresh(product)
 
         return product
 
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
 
-        raise ProductSKUConflictError(
-            "A product with this SKU already exists."
-        )
+        if _is_product_sku_unique_violation(exc):
+            raise ProductSKUConflictError(
+                "A product with this SKU already exists."
+            ) from exc
+
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def update_product(
@@ -129,8 +193,11 @@ def update_product(
     business_id: UUID,
     product_id: UUID,
     update_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Product:
-    """Update a product belonging to a business."""
+    """Update a product and record its changes."""
 
     product = get_product(
         db,
@@ -162,6 +229,17 @@ def update_product(
                 "A product with this SKU already exists."
             )
 
+    changes = {}
+
+    for field in update_data:
+        if field not in AUDITABLE_PRODUCT_FIELDS:
+            continue
+
+        changes[field] = {
+            "old": _audit_value(getattr(product, field)),
+            "new": _audit_value(update_data[field]),
+        }
+
     try:
         product = product_repository.update_product(
             db,
@@ -169,25 +247,50 @@ def update_product(
             update_data,
         )
 
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="PRODUCT_UPDATED",
+            entity_type="Product",
+            entity_id=product.id,
+            details={
+                "name": product.name,
+                "sku": product.sku,
+                "changes": changes,
+            },
+            ip_address=ip_address,
+        )
+
         db.commit()
         db.refresh(product)
 
         return product
 
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
 
-        raise ProductSKUConflictError(
-            "A product with this SKU already exists."
-        )
+        if _is_product_sku_unique_violation(exc):
+            raise ProductSKUConflictError(
+                "A product with this SKU already exists."
+            ) from exc
+
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def deactivate_product(
     db: Session,
     business_id: UUID,
     product_id: UUID,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Product:
-    """Deactivate a product without deleting its history."""
+    """Deactivate a product and record the action."""
 
     product = get_product(
         db,
@@ -195,12 +298,35 @@ def deactivate_product(
         product_id,
     )
 
-    product = product_repository.deactivate_product(
-        db,
-        product,
-    )
+    try:
+        product = product_repository.deactivate_product(
+            db,
+            product,
+        )
 
-    db.commit()
-    db.refresh(product)
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="PRODUCT_DEACTIVATED",
+            entity_type="Product",
+            entity_id=product.id,
+            details={
+                "name": product.name,
+                "sku": product.sku,
+                "is_active": {
+                    "old": True,
+                    "new": False,
+                },
+            },
+            ip_address=ip_address,
+        )
 
-    return product
+        db.commit()
+        db.refresh(product)
+
+        return product
+
+    except Exception:
+        db.rollback()
+        raise
