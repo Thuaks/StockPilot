@@ -13,6 +13,7 @@ from app.models.sale_item import SaleItem
 from app.models.payment import Payment
 from app.models.stock_movement import StockMovement
 from app.models.user import User
+from sqlalchemy.exc import IntegrityError
 from app.services.sale import (
     SaleAlreadyCompletedError,
     SaleCustomerNotFoundError,
@@ -882,4 +883,63 @@ def test_payment_cannot_be_recorded_for_draft_sale(
                 "amount": Decimal("100.00"),
                 "payment_method": "Cash",
             },
+        )
+def test_create_sale_handles_database_duplicate_sale_number(
+    db_session,
+    create_business,
+    create_user,
+    create_product,
+    sale_data,
+    monkeypatch,
+):
+    business = create_business()
+    user = create_user()
+    product = create_product(business)
+
+    data = sale_data(product)
+
+    create_sale(
+        db_session,
+        business.id,
+        user.id,
+        data,
+    )
+
+    # Simulate two requests passing the initial duplicate check.
+    monkeypatch.setattr(
+        "app.services.sale.sale_repository.get_sale_by_number",
+        lambda *args, **kwargs: None,
+    )
+
+    with pytest.raises(SaleNumberConflictError):
+        create_sale(
+            db_session,
+            business.id,
+            user.id,
+            data,
+        )
+
+
+def test_create_sale_does_not_hide_other_integrity_errors(
+    db_session,
+    create_business,
+    create_user,
+    create_product,
+    sale_data,
+):
+    business = create_business()
+    user = create_user()
+    product = create_product(business)
+
+    data = sale_data(
+        product,
+        sale_source="INVALID",
+    )
+
+    with pytest.raises(IntegrityError):
+        create_sale(
+            db_session,
+            business.id,
+            user.id,
+            data,
         )

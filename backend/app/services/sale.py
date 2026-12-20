@@ -18,6 +18,21 @@ from app.services.inventory import (
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
+SALE_NUMBER_CONSTRAINT = "uq_sales_business_sale_number"
+
+
+def _is_sale_number_unique_violation(exc: IntegrityError) -> bool:
+    """Check whether an integrity error is caused by a duplicate sale number."""
+
+    diagnostics = getattr(exc.orig, "diag", None)
+
+    constraint_name = getattr(
+        diagnostics,
+        "constraint_name",
+        None,
+    )
+
+    return constraint_name == SALE_NUMBER_CONSTRAINT
 
 
 class SaleNotFoundError(Exception):
@@ -424,9 +439,12 @@ def create_sale(
     except IntegrityError as exc:
         db.rollback()
 
-        raise SaleNumberConflictError(
-            "A sale with this number already exists."
-        ) from exc
+        if _is_sale_number_unique_violation(exc):
+            raise SaleNumberConflictError(
+                "A sale with this number already exists."
+            ) from exc
+
+        raise
 
     except Exception:
         db.rollback()
