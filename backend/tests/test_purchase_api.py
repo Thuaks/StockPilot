@@ -801,3 +801,130 @@ def test_purchase_endpoints_require_authentication(
     response = client.get("/api/v1/purchases")
 
     assert response.status_code == 401
+def test_manager_can_update_draft_purchase(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+    create_purchase_record,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Manager")
+
+    purchase, _, _ = create_purchase_record(business, user)
+
+    response = client.patch(
+        f"/api/v1/purchases/{purchase.id}",
+        headers=authenticated_headers(user, business),
+        json={"tax_amount": "200.00"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["tax_amount"] == "200.00"
+    assert response.json()["total_amount"] == "5200.00"
+
+
+def test_manager_can_delete_draft_purchase(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+    create_purchase_record,
+    db_session,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Manager")
+
+    purchase, _, _ = create_purchase_record(business, user)
+    purchase_id = purchase.id
+
+    response = client.delete(
+        f"/api/v1/purchases/{purchase_id}",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 204
+
+    db_session.expire_all()
+    assert db_session.get(Purchase, purchase_id) is None
+
+
+def test_manager_can_receive_purchase_stock(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+    create_purchase_record,
+    db_session,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Manager")
+
+    purchase, item, product = create_purchase_record(
+        business,
+        user,
+    )
+
+    response = client.post(
+        f"/api/v1/purchases/{purchase.id}/receive",
+        headers=authenticated_headers(user, business),
+        json={
+            "items": [
+                {
+                    "purchase_item_id": str(item.id),
+                    "quantity_received": "10.000",
+                }
+            ],
+            "notes": "Manager received delivery",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "Received"
+
+    inventory = db_session.query(Inventory).filter_by(
+        business_id=business.id,
+        product_id=product.id,
+    ).one()
+
+    assert inventory.quantity_on_hand == Decimal("10.000")
+
+
+def test_cancelled_purchase_receiving_returns_409(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+    create_purchase_record,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    purchase, item, _ = create_purchase_record(
+        business,
+        user,
+        status="Cancelled",
+    )
+
+    response = client.post(
+        f"/api/v1/purchases/{purchase.id}/receive",
+        headers=authenticated_headers(user, business),
+        json={
+            "items": [
+                {
+                    "purchase_item_id": str(item.id),
+                    "quantity_received": "1.000",
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 409

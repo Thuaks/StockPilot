@@ -14,6 +14,7 @@ from app.models.supplier import Supplier
 from app.models.user import User
 from app.services.purchase import (
     PurchaseAlreadyCompletedError,
+    PurchaseCancelledError,
     PurchaseItemNotFoundError,
     PurchaseNotDeletableError,
     PurchaseNotEditableError,
@@ -878,3 +879,210 @@ def test_purchase_receiving_is_business_scoped(
         business_id=business.id,
         product_id=product.id,
     ).first() is None
+
+def test_cancelled_purchase_cannot_receive_stock(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+    product = create_product(business)
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, product),
+    )
+
+    purchase.status = "Cancelled"
+    db_session.commit()
+
+    with pytest.raises(PurchaseCancelledError):
+        receive_purchase(
+            db_session,
+            business.id,
+            purchase.id,
+            user.id,
+            {
+                "items": [
+                    {
+                        "purchase_item_id": purchase.items[0].id,
+                        "quantity_received": Decimal("1.000"),
+                    }
+                ],
+            },
+        )
+
+    preserved_purchase = get_purchase(
+        db_session,
+        business.id,
+        purchase.id,
+    )
+
+    assert preserved_purchase.status == "Cancelled"
+    assert preserved_purchase.items[0].received_quantity == Decimal("0.000")
+
+    assert db_session.query(Inventory).filter_by(
+        business_id=business.id,
+        product_id=product.id,
+    ).first() is None
+
+    assert db_session.query(StockMovement).filter_by(
+        business_id=business.id,
+        product_id=product.id,
+    ).count() == 0
+
+
+def test_receive_purchase_rolls_back_all_items_when_later_item_fails(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+
+    first_product = create_product(
+        business,
+        name="Wireless Mouse",
+    )
+
+    second_product = create_product(
+        business,
+        name="USB Keyboard",
+        sku=f"KB-{uuid.uuid4().hex[:8].upper()}",
+    )
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(
+            supplier,
+            first_product,
+            items=[
+                {
+                    "product_id": first_product.id,
+                    "quantity": Decimal("10.000"),
+                    "unit_cost": Decimal("500.00"),
+                },
+                {
+                    "product_id": second_product.id,
+                    "quantity": Decimal("5.000"),
+                    "unit_cost": Decimal("800.00"),
+                },
+            ],
+        ),
+    )
+
+    first_item = next(
+        item for item in purchase.items
+        if item.product_id == first_product.id
+    )
+
+    second_item = next(
+        item for item in purchase.items
+        if item.product_id == second_product.id
+    )
+
+    # The first item is valid. The second exceeds its ordered quantity.
+    with pytest.raises(PurchaseQuantityExceededError):
+        receive_purchase(
+            db_session,
+            business.id,
+            purchase.id,
+            user.id,
+            {
+                "items": [
+                    {
+                        "purchase_item_id": first_item.id,
+                        "quantity_received": Decimal("5.000"),
+                    },
+                    {
+                        "purchase_item_id": second_item.id,
+                        "quantity_received": Decimal("6.000"),
+                    },
+                ],
+            },
+        )
+
+    preserved_purchase = get_purchase(
+        db_session,
+        business.id,
+        purchase.id,
+    )
+
+    assert preserved_purchase.status == "Draft"
+
+    for item in preserved_purchase.items:
+        assert item.received_quantity == Decimal("0.000")
+
+    for product in (first_product, second_product):
+        inventory = db_session.query(Inventory).filter_by(
+            business_id=business.id,
+            product_id=product.id,
+        ).first()
+
+        assert inventory is None
+
+        movement_count = db_session.query(StockMovement).filter_by(
+            business_id=business.id,
+            product_id=product.id,
+        ).count()
+
+        assert movement_count == 0
+
+
+def test_cancelled_purchase_does_not_create_stock_movements(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+    product = create_product(business)
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, product),
+    )
+
+    purchase.status = "Cancelled"
+    db_session.flush()
+
+    with pytest.raises(PurchaseCancelledError):
+        receive_purchase(
+            db_session,
+            business.id,
+            purchase.id,
+            user.id,
+            {
+                "items": [
+                    {
+                        "purchase_item_id": purchase.items[0].id,
+                        "quantity_received": Decimal("2.000"),
+                    }
+                ],
+            },
+        )
+
+    assert db_session.query(StockMovement).filter_by(
+        business_id=business.id,
+        reference_type="purchase",
+        reference_id=purchase.id,
+    ).count() == 0
