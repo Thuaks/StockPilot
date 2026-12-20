@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -30,6 +30,15 @@ router = APIRouter(
     prefix="/categories",
     tags=["Categories"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client's IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -84,6 +93,7 @@ def retrieve_category(
 )
 def create_new_category(
     payload: CategoryCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -97,6 +107,8 @@ def create_new_category(
             business_id=membership.business_id,
             name=payload.name,
             description=payload.description,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except CategoryNameConflictError as exc:
@@ -113,6 +125,7 @@ def create_new_category(
 def update_existing_category(
     category_id: UUID,
     payload: CategoryUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -128,6 +141,8 @@ def update_existing_category(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except CategoryNotFoundError as exc:
@@ -149,18 +164,21 @@ def update_existing_category(
 )
 def delete_existing_category(
     category_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
     db: Session = Depends(get_db),
 ):
-    """Delete a category belonging to the selected business."""
+    """Delete a category without deleting its products."""
 
     try:
         delete_category(
             db=db,
             business_id=membership.business_id,
             category_id=category_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except CategoryNotFoundError as exc:

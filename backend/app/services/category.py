@@ -6,6 +6,25 @@ from sqlalchemy.orm import Session
 
 from app.models.category import Category
 from app.repositories import category as category_repository
+from app.services.audit import create_audit_log
+
+
+CATEGORY_NAME_CONSTRAINT = "uq_categories_business_name"
+
+
+def _is_category_name_unique_violation(
+    exc: IntegrityError,
+) -> bool:
+    """Check whether an integrity error is caused by a duplicate category name."""
+
+    diagnostics = getattr(exc.orig, "diag", None)
+    constraint_name = getattr(
+        diagnostics,
+        "constraint_name",
+        None,
+    )
+
+    return constraint_name == CATEGORY_NAME_CONSTRAINT
 
 
 class CategoryNameConflictError(Exception):
@@ -54,8 +73,11 @@ def create_category(
     business_id: UUID,
     name: str,
     description: str | None = None,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Category:
-    """Create a category for a business."""
+    """Create a category and record the action in the same transaction."""
 
     existing_category = category_repository.get_category_by_name(
         db,
@@ -76,17 +98,38 @@ def create_category(
             description,
         )
 
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="CATEGORY_CREATED",
+            entity_type="Category",
+            entity_id=category.id,
+            details={
+                "name": category.name,
+                "description": category.description,
+            },
+            ip_address=ip_address,
+        )
+
         db.commit()
         db.refresh(category)
 
         return category
 
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
 
-        raise CategoryNameConflictError(
-            "A category with this name already exists."
-        )
+        if _is_category_name_unique_violation(exc):
+            raise CategoryNameConflictError(
+                "A category with this name already exists."
+            ) from exc
+
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def update_category(
@@ -94,8 +137,11 @@ def update_category(
     business_id: UUID,
     category_id: UUID,
     update_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Category:
-    """Update a category belonging to a business."""
+    """Update a category and record its changes."""
 
     category = get_category(
         db,
@@ -120,6 +166,15 @@ def update_category(
                 "A category with this name already exists."
             )
 
+    changes = {}
+
+    for field in ("name", "description"):
+        if field in update_data:
+            changes[field] = {
+                "old": getattr(category, field),
+                "new": update_data[field],
+            }
+
     try:
         category = category_repository.update_category(
             db,
@@ -127,25 +182,49 @@ def update_category(
             update_data,
         )
 
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="CATEGORY_UPDATED",
+            entity_type="Category",
+            entity_id=category.id,
+            details={
+                "name": category.name,
+                "changes": changes,
+            },
+            ip_address=ip_address,
+        )
+
         db.commit()
         db.refresh(category)
 
         return category
 
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
 
-        raise CategoryNameConflictError(
-            "A category with this name already exists."
-        )
+        if _is_category_name_unique_violation(exc):
+            raise CategoryNameConflictError(
+                "A category with this name already exists."
+            ) from exc
+
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def delete_category(
     db: Session,
     business_id: UUID,
     category_id: UUID,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> None:
-    """Delete a category without deleting its products."""
+    """Delete a category and record the action without deleting its products."""
 
     category = get_category(
         db,
@@ -154,6 +233,20 @@ def delete_category(
     )
 
     try:
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="CATEGORY_DELETED",
+            entity_type="Category",
+            entity_id=category.id,
+            details={
+                "name": category.name,
+                "description": category.description,
+            },
+            ip_address=ip_address,
+        )
+
         category_repository.delete_category(
             db,
             category,
@@ -161,6 +254,6 @@ def delete_category(
 
         db.commit()
 
-    except IntegrityError:
+    except Exception:
         db.rollback()
         raise

@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app.core.security import create_access_token, hash_password
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.business_membership import BusinessMembership
 from app.models.category import Category
@@ -90,6 +91,7 @@ def authenticated_headers():
 
 def test_owner_can_create_category(
     client,
+    db_session,
     create_user,
     create_business,
     create_membership,
@@ -112,6 +114,21 @@ def test_owner_can_create_category(
     assert response.json()["name"] == "Electronics"
     assert response.json()["description"] == "Electronic products"
     assert response.json()["business_id"] == str(business.id)
+
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CATEGORY_CREATED",
+            entity_type="Category",
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.entity_id == uuid.UUID(response.json()["id"])
+    assert audit_log.details["name"] == "Electronics"
+    assert audit_log.details["description"] == "Electronic products"
 
 
 def test_business_member_can_list_categories(
@@ -189,13 +206,16 @@ def test_owner_can_update_category(
     category = Category(
         business_id=business.id,
         name="Old Name",
+        description="Old description",
     )
 
     db_session.add(category)
     db_session.flush()
 
+    category_id = category.id
+
     response = client.patch(
-        f"/api/v1/categories/{category.id}",
+        f"/api/v1/categories/{category_id}",
         headers=authenticated_headers(user, business),
         json={
             "name": "New Name",
@@ -206,6 +226,30 @@ def test_owner_can_update_category(
     assert response.status_code == 200
     assert response.json()["name"] == "New Name"
     assert response.json()["description"] == "Updated description"
+
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CATEGORY_UPDATED",
+            entity_type="Category",
+            entity_id=category_id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details["name"] == "New Name"
+    assert audit_log.details["changes"] == {
+        "name": {
+            "old": "Old Name",
+            "new": "New Name",
+        },
+        "description": {
+            "old": "Old description",
+            "new": "Updated description",
+        },
+    }
 
 
 def test_owner_can_delete_category(
@@ -223,6 +267,7 @@ def test_owner_can_delete_category(
     category = Category(
         business_id=business.id,
         name="Temporary Category",
+        description="Temporary description",
     )
 
     db_session.add(category)
@@ -239,6 +284,21 @@ def test_owner_can_delete_category(
 
     deleted_category = db_session.get(Category, category_id)
     assert deleted_category is None
+
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CATEGORY_DELETED",
+            entity_type="Category",
+            entity_id=category_id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details["name"] == "Temporary Category"
+    assert audit_log.details["description"] == "Temporary description"
 
 
 def test_deleting_category_preserves_products_and_clears_category_reference(
@@ -294,6 +354,18 @@ def test_deleting_category_preserves_products_and_clears_category_reference(
     assert remaining_product.name == "Wireless Mouse"
     assert remaining_product.sku == "WM-001"
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CATEGORY_DELETED",
+            entity_id=category_id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == user.id
+    assert audit_log.business_id == business.id
+
 
 def test_duplicate_category_name_is_rejected(
     client,
@@ -324,6 +396,17 @@ def test_duplicate_category_name_is_rejected(
     )
 
     assert response.status_code == 409
+
+    audit_count = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CATEGORY_CREATED",
+            business_id=business.id,
+        )
+        .count()
+    )
+
+    assert audit_count == 0
 
 
 def test_staff_can_view_but_cannot_create_categories(
