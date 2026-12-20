@@ -356,12 +356,16 @@ def test_sale_listing_is_business_scoped(
         sale_data(foreign_product),
     )
 
-    sales = get_sales(db_session, business.id)
+    result = get_sales(db_session, business.id)
 
-    assert len(sales) == 1
-    assert sales[0].id == first_sale.id
-    assert sales[0].id != second_sale.id
+    assert result.total == 1
+    assert result.page == 1
+    assert result.page_size == 20
+    assert result.pages == 1
 
+    assert len(result.items) == 1
+    assert result.items[0].id == first_sale.id
+    assert result.items[0].id != second_sale.id
 
 def test_update_draft_sale_successfully(
     db_session,

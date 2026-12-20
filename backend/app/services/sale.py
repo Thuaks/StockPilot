@@ -9,6 +9,8 @@ from app.models.sale import Sale
 from app.repositories import customer as customer_repository
 from app.repositories import product as product_repository
 from app.repositories import sale as sale_repository
+from app.schemas.pagination import PaginatedResponse
+from app.schemas.sale import SaleResponse
 from app.services.inventory import (
     InsufficientStockError,
     InventoryProductNotFoundError,
@@ -309,21 +311,31 @@ def _replace_sale_items(
 def get_sales(
     db: Session,
     business_id: UUID,
-) -> list[Sale]:
-    """Retrieve sales belonging to a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> PaginatedResponse[SaleResponse]:
+    """Retrieve paginated sales belonging to a business."""
 
-    return sale_repository.get_sales(
+    sales, total = sale_repository.get_sales(
         db,
         business_id,
+        page=page,
+        page_size=page_size,
     )
 
+    return PaginatedResponse[SaleResponse].create(
+        items=sales,
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 def get_sale(
     db: Session,
     business_id: UUID,
     sale_id: UUID,
 ) -> Sale:
-    """Retrieve one sale belonging to a business."""
+    """Retrieve a sale belonging to a business."""
 
     sale = sale_repository.get_sale_by_id(
         db,
@@ -337,7 +349,6 @@ def get_sale(
         )
 
     return sale
-
 
 def create_sale(
     db: Session,

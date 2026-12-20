@@ -2,9 +2,10 @@
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.pagination import get_offset
 from app.models.payment import Payment
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
@@ -13,8 +14,16 @@ from app.models.sale_item import SaleItem
 def get_sales(
     db: Session,
     business_id: UUID,
-) -> list[Sale]:
-    """Retrieve all sales belonging to a business."""
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[Sale], int]:
+    """Retrieve a paginated list of sales belonging to a business."""
+
+    filters = Sale.business_id == business_id
+
+    total = db.scalar(
+        select(func.count(Sale.id)).where(filters)
+    ) or 0
 
     statement = (
         select(Sale)
@@ -22,11 +31,18 @@ def get_sales(
             selectinload(Sale.items),
             selectinload(Sale.payments),
         )
-        .where(Sale.business_id == business_id)
-        .order_by(Sale.sale_date.desc())
+        .where(filters)
+        .order_by(
+            Sale.sale_date.desc(),
+            Sale.id.desc(),
+        )
+        .offset(get_offset(page, page_size))
+        .limit(page_size)
     )
 
-    return list(db.scalars(statement).all())
+    sales = list(db.scalars(statement).all())
+
+    return sales, total
 
 
 def get_sale_by_id(

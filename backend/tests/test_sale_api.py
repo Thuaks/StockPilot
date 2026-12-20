@@ -8,7 +8,6 @@ from app.core.security import create_access_token, hash_password
 from app.models.business import Business
 from app.models.business_membership import BusinessMembership
 from app.models.inventory import Inventory
-from app.models.payment import Payment
 from app.models.product import Product
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
@@ -271,7 +270,106 @@ def test_business_member_can_list_sales(
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["page"] == 1
+    assert data["page_size"] == 20
+    assert data["pages"] == 1
+    assert len(data["items"]) == 1
+
+
+def test_sales_listing_supports_pagination(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    create_sale_record,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    for _ in range(5):
+        create_sale_record(business, user)
+
+    first_response = client.get(
+        "/api/v1/sales?page=1&page_size=2",
+        headers=authenticated_headers(user, business),
+    )
+
+    second_response = client.get(
+        "/api/v1/sales?page=2&page_size=2",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+
+    first_data = first_response.json()
+    second_data = second_response.json()
+
+    assert first_data["total"] == 5
+    assert first_data["page"] == 1
+    assert first_data["page_size"] == 2
+    assert first_data["pages"] == 3
+    assert len(first_data["items"]) == 2
+
+    assert second_data["total"] == 5
+    assert second_data["page"] == 2
+    assert second_data["page_size"] == 2
+    assert second_data["pages"] == 3
+    assert len(second_data["items"]) == 2
+
+    first_page_ids = {
+        sale["id"] for sale in first_data["items"]
+    }
+
+    second_page_ids = {
+        sale["id"] for sale in second_data["items"]
+    }
+
+    assert first_page_ids.isdisjoint(second_page_ids)
+
+
+def test_sales_listing_rejects_invalid_page(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    response = client.get(
+        "/api/v1/sales?page=0",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 422
+
+
+def test_sales_listing_rejects_page_size_above_maximum(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    response = client.get(
+        "/api/v1/sales?page_size=101",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 422
 
 
 def test_business_member_can_retrieve_sale(
@@ -553,7 +651,14 @@ def test_sale_listing_is_business_scoped(
     )
 
     assert response.status_code == 200
-    assert response.json() == []
+
+    data = response.json()
+
+    assert data["items"] == []
+    assert data["total"] == 0
+    assert data["page"] == 1
+    assert data["page_size"] == 20
+    assert data["pages"] == 0
 
 
 # ---------------------------------------------------------------------
