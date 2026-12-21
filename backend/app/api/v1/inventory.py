@@ -1,7 +1,6 @@
-
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -36,6 +35,15 @@ router = APIRouter(
     prefix="/inventory",
     tags=["Inventory"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -119,6 +127,7 @@ def retrieve_product_inventory(
 )
 def receive_stock(
     payload: StockInRequest,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager", "Staff")
     ),
@@ -135,6 +144,7 @@ def receive_stock(
             unit_cost=payload.unit_cost,
             created_by=membership.user_id,
             notes=payload.notes,
+            ip_address=get_request_ip(request),
         )
 
         return {
@@ -155,6 +165,7 @@ def receive_stock(
 )
 def remove_stock(
     payload: StockOutRequest,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager", "Staff")
     ),
@@ -170,6 +181,7 @@ def remove_stock(
             quantity=payload.quantity,
             created_by=membership.user_id,
             notes=payload.notes,
+            ip_address=get_request_ip(request),
         )
 
         return {
@@ -196,6 +208,7 @@ def remove_stock(
 )
 def correct_stock(
     payload: StockAdjustmentRequest,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -213,6 +226,7 @@ def correct_stock(
             unit_cost=payload.unit_cost,
             created_by=membership.user_id,
             notes=payload.notes,
+            ip_address=get_request_ip(request),
         )
 
         return {

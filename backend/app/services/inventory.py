@@ -1,4 +1,3 @@
-
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
@@ -13,6 +12,7 @@ from app.repositories import inventory as inventory_repository
 from app.repositories import stock_movement as movement_repository
 from app.schemas.inventory import StockMovementResponse
 from app.schemas.pagination import PaginatedResponse
+from app.services.audit import create_audit_log
 
 
 CENT = Decimal("0.01")
@@ -141,8 +141,9 @@ def _perform_stock_movement(
     unit_cost: Decimal | None,
     created_by: UUID,
     notes: str | None = None,
+    ip_address: str | None = None,
 ) -> tuple[Inventory, StockMovement]:
-    """Apply a stock movement and update inventory within one transaction."""
+    """Apply a stock movement and audit it within one transaction."""
 
     if quantity <= ZERO:
         raise InvalidStockMovementError(
@@ -166,26 +167,25 @@ def _perform_stock_movement(
         product.id,
     )
 
-    current_quantity = inventory.quantity_on_hand
-    current_average_cost = inventory.average_cost
+    previous_quantity = inventory.quantity_on_hand
+    previous_average_cost = inventory.average_cost
 
     incoming_types = ("IN", "ADJUSTMENT_IN")
     outgoing_types = ("OUT", "ADJUSTMENT_OUT")
 
     if movement_type in incoming_types:
-        new_quantity = current_quantity + quantity
+        new_quantity = previous_quantity + quantity
 
         if unit_cost is None:
             unit_cost = (
-                current_average_cost
-                if current_quantity > ZERO
+                previous_average_cost
+                if previous_quantity > ZERO
                 else product.cost_price
             )
 
         current_stock_value = (
-            current_quantity * current_average_cost
+            previous_quantity * previous_average_cost
         )
-
         incoming_stock_value = quantity * unit_cost
 
         new_average_cost = (
@@ -197,14 +197,14 @@ def _perform_stock_movement(
         )
 
     elif movement_type in outgoing_types:
-        if quantity > current_quantity:
+        if quantity > previous_quantity:
             raise InsufficientStockError(
-                f"Insufficient stock. Available quantity: {current_quantity}."
+                f"Insufficient stock. Available quantity: {previous_quantity}."
             )
 
-        new_quantity = current_quantity - quantity
-        new_average_cost = current_average_cost
-        unit_cost = current_average_cost
+        new_quantity = previous_quantity - quantity
+        new_average_cost = previous_average_cost
+        unit_cost = previous_average_cost
 
     else:
         raise InvalidStockMovementError(
@@ -227,6 +227,35 @@ def _perform_stock_movement(
         notes=notes,
     )
 
+    if movement_type == "IN":
+        audit_action = "STOCK_RECEIVED"
+    elif movement_type == "OUT":
+        audit_action = "STOCK_REMOVED"
+    else:
+        audit_action = "STOCK_ADJUSTED"
+
+    create_audit_log(
+        db=db,
+        user_id=created_by,
+        business_id=business_id,
+        action=audit_action,
+        entity_type="Inventory",
+        entity_id=inventory.id,
+        ip_address=ip_address,
+        details={
+            "product_id": str(product.id),
+            "stock_movement_id": str(movement.id),
+            "movement_type": movement_type,
+            "quantity": str(quantity),
+            "quantity_before": str(previous_quantity),
+            "quantity_after": str(new_quantity),
+            "average_cost_before": str(previous_average_cost),
+            "average_cost_after": str(new_average_cost),
+            "unit_cost": str(unit_cost),
+            "notes": notes,
+        },
+    )
+
     return inventory, movement
 
 
@@ -239,6 +268,7 @@ def _execute_stock_operation(
     unit_cost: Decimal | None,
     created_by: UUID,
     notes: str | None = None,
+    ip_address: str | None = None,
 ) -> tuple[Inventory, StockMovement]:
     """Execute a stock operation atomically."""
 
@@ -252,6 +282,7 @@ def _execute_stock_operation(
             unit_cost=unit_cost,
             created_by=created_by,
             notes=notes,
+            ip_address=ip_address,
         )
 
         db.commit()
@@ -274,6 +305,8 @@ def stock_in(
     unit_cost: Decimal,
     created_by: UUID,
     notes: str | None = None,
+    *,
+    ip_address: str | None = None,
 ) -> tuple[Inventory, StockMovement]:
     """Receive stock into inventory."""
 
@@ -286,6 +319,7 @@ def stock_in(
         unit_cost=unit_cost,
         created_by=created_by,
         notes=notes,
+        ip_address=ip_address,
     )
 
 
@@ -296,6 +330,8 @@ def stock_out(
     quantity: Decimal,
     created_by: UUID,
     notes: str | None = None,
+    *,
+    ip_address: str | None = None,
 ) -> tuple[Inventory, StockMovement]:
     """Remove stock from inventory."""
 
@@ -308,6 +344,7 @@ def stock_out(
         unit_cost=ZERO,
         created_by=created_by,
         notes=notes,
+        ip_address=ip_address,
     )
 
 
@@ -320,6 +357,8 @@ def adjust_stock(
     unit_cost: Decimal | None,
     created_by: UUID,
     notes: str,
+    *,
+    ip_address: str | None = None,
 ) -> tuple[Inventory, StockMovement]:
     """Correct inventory quantities through a recorded adjustment."""
 
@@ -343,4 +382,5 @@ def adjust_stock(
         unit_cost=unit_cost,
         created_by=created_by,
         notes=notes,
+        ip_address=ip_address,
     )
