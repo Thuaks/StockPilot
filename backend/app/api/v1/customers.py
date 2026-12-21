@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -29,6 +29,15 @@ router = APIRouter(
     prefix="/customers",
     tags=["Customers"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Get the direct client IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -83,6 +92,7 @@ def retrieve_customer(
 )
 def create_new_customer(
     payload: CustomerCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -97,6 +107,8 @@ def create_new_customer(
         email=payload.email,
         phone=payload.phone,
         address=payload.address,
+        actor_user_id=membership.user_id,
+        ip_address=get_request_ip(request),
     )
 
 
@@ -107,6 +119,7 @@ def create_new_customer(
 def update_existing_customer(
     customer_id: UUID,
     payload: CustomerUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -122,6 +135,8 @@ def update_existing_customer(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except CustomerNotFoundError as exc:
@@ -137,6 +152,7 @@ def update_existing_customer(
 )
 def delete_existing_customer(
     customer_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -149,6 +165,8 @@ def delete_existing_customer(
             db=db,
             business_id=membership.business_id,
             customer_id=customer_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except CustomerNotFoundError as exc:

@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.customer import Customer
 from app.models.sale import Sale
@@ -59,6 +60,13 @@ def create_user(db_session):
 
 
 @pytest.fixture
+def actor_user(create_user):
+    """Provide a user who performs customer operations."""
+
+    return create_user()
+
+
+@pytest.fixture
 def customer_data():
     """Provide valid customer creation data."""
 
@@ -80,6 +88,7 @@ def customer_data():
 def test_create_customer_successfully(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -88,6 +97,7 @@ def test_create_customer_successfully(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     assert customer.id is not None
@@ -97,10 +107,30 @@ def test_create_customer_successfully(
     assert customer.phone == "+254712345678"
     assert customer.address == "Nairobi, Kenya"
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CUSTOMER_CREATED",
+            entity_type="Customer",
+            entity_id=customer.id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details == {
+        "name": "John Kamau",
+        "email": "john@example.com",
+        "phone": "+254712345678",
+        "address": "Nairobi, Kenya",
+    }
+
 
 def test_create_customer_without_optional_fields(
     db_session,
     create_business,
+    actor_user,
 ):
     business = create_business()
 
@@ -108,6 +138,7 @@ def test_create_customer_without_optional_fields(
         db_session,
         business.id,
         name="Jane Wanjiku",
+        actor_user_id=actor_user.id,
     )
 
     assert customer.name == "Jane Wanjiku"
@@ -119,6 +150,7 @@ def test_create_customer_without_optional_fields(
 def test_get_customer_successfully(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -127,6 +159,7 @@ def test_get_customer_successfully(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     retrieved_customer = get_customer(
@@ -156,6 +189,7 @@ def test_get_customer_rejects_nonexistent_customer(
 def test_customer_cannot_be_accessed_from_another_business(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -165,6 +199,7 @@ def test_customer_cannot_be_accessed_from_another_business(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     with pytest.raises(CustomerNotFoundError):
@@ -178,6 +213,7 @@ def test_customer_cannot_be_accessed_from_another_business(
 def test_get_customers_returns_only_business_customers(
     db_session,
     create_business,
+    actor_user,
 ):
     business = create_business()
     another_business = create_business()
@@ -186,18 +222,21 @@ def test_get_customers_returns_only_business_customers(
         db_session,
         business.id,
         "John Kamau",
+        actor_user_id=actor_user.id,
     )
 
     second_customer = create_customer(
         db_session,
         business.id,
         "Jane Wanjiku",
+        actor_user_id=actor_user.id,
     )
 
     create_customer(
         db_session,
         another_business.id,
         "Foreign Customer",
+        actor_user_id=actor_user.id,
     )
 
     customers = get_customers(
@@ -232,6 +271,7 @@ def test_get_customers_returns_empty_list_for_business_without_customers(
 def test_update_customer_successfully(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -240,6 +280,7 @@ def test_update_customer_successfully(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     updated_customer = update_customer(
@@ -250,6 +291,7 @@ def test_update_customer_successfully(
             "name": "Updated Customer",
             "phone": "+254700000000",
         },
+        actor_user_id=actor_user.id,
     )
 
     assert updated_customer.name == "Updated Customer"
@@ -257,10 +299,34 @@ def test_update_customer_successfully(
     assert updated_customer.email == "john@example.com"
     assert updated_customer.address == "Nairobi, Kenya"
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CUSTOMER_UPDATED",
+            entity_type="Customer",
+            entity_id=customer.id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details["changes"] == {
+        "name": {
+            "old": "John Kamau",
+            "new": "Updated Customer",
+        },
+        "phone": {
+            "old": "+254712345678",
+            "new": "+254700000000",
+        },
+    }
+
 
 def test_update_customer_can_clear_optional_fields(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -269,6 +335,7 @@ def test_update_customer_can_clear_optional_fields(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     updated_customer = update_customer(
@@ -280,6 +347,7 @@ def test_update_customer_can_clear_optional_fields(
             "phone": None,
             "address": None,
         },
+        actor_user_id=actor_user.id,
     )
 
     assert updated_customer.email is None
@@ -290,6 +358,7 @@ def test_update_customer_can_clear_optional_fields(
 def test_update_customer_rejects_customer_from_another_business(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -299,6 +368,7 @@ def test_update_customer_rejects_customer_from_another_business(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     with pytest.raises(CustomerNotFoundError):
@@ -307,12 +377,14 @@ def test_update_customer_rejects_customer_from_another_business(
             another_business.id,
             customer.id,
             {"name": "Unauthorized Update"},
+            actor_user_id=actor_user.id,
         )
 
 
 def test_delete_customer_successfully(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -321,20 +393,39 @@ def test_delete_customer_successfully(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
+
+    customer_id = customer.id
 
     delete_customer(
         db_session,
         business.id,
-        customer.id,
+        customer_id,
+        actor_user_id=actor_user.id,
     )
 
-    assert db_session.get(Customer, customer.id) is None
+    assert db_session.get(Customer, customer_id) is None
+
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CUSTOMER_DELETED",
+            entity_type="Customer",
+            entity_id=customer_id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details["name"] == "John Kamau"
 
 
 def test_delete_customer_rejects_customer_from_another_business(
     db_session,
     create_business,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -344,6 +435,7 @@ def test_delete_customer_rejects_customer_from_another_business(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     with pytest.raises(CustomerNotFoundError):
@@ -351,6 +443,7 @@ def test_delete_customer_rejects_customer_from_another_business(
             db_session,
             another_business.id,
             customer.id,
+            actor_user_id=actor_user.id,
         )
 
 
@@ -358,6 +451,7 @@ def test_deleting_customer_preserves_historical_sales(
     db_session,
     create_business,
     create_user,
+    actor_user,
     customer_data,
 ):
     business = create_business()
@@ -367,6 +461,7 @@ def test_deleting_customer_preserves_historical_sales(
         db_session,
         business.id,
         **customer_data(),
+        actor_user_id=actor_user.id,
     )
 
     sale = Sale(
@@ -387,11 +482,13 @@ def test_deleting_customer_preserves_historical_sales(
     db_session.commit()
 
     sale_id = sale.id
+    customer_id = customer.id
 
     delete_customer(
         db_session,
         business.id,
-        customer.id,
+        customer_id,
+        actor_user_id=actor_user.id,
     )
 
     preserved_sale = db_session.get(
@@ -405,3 +502,15 @@ def test_deleting_customer_preserves_historical_sales(
     assert preserved_sale.customer_id is None
     assert preserved_sale.total_amount == 1000
     assert preserved_sale.status == "Completed"
+
+    deletion_audit_count = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="CUSTOMER_DELETED",
+            entity_type="Customer",
+            entity_id=customer_id,
+        )
+        .count()
+    )
+
+    assert deletion_audit_count == 1

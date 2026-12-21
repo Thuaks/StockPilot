@@ -5,6 +5,15 @@ from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
 from app.repositories import customer as customer_repository
+from app.services.audit import create_audit_log
+
+
+AUDITABLE_CUSTOMER_FIELDS = (
+    "name",
+    "email",
+    "phone",
+    "address",
+)
 
 
 class CustomerNotFoundError(Exception):
@@ -49,8 +58,11 @@ def create_customer(
     email: str | None = None,
     phone: str | None = None,
     address: str | None = None,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Customer:
-    """Create a customer for a business."""
+    """Create a customer and its audit record atomically."""
 
     try:
         customer = customer_repository.create_customer(
@@ -60,6 +72,22 @@ def create_customer(
             email=email,
             phone=phone,
             address=address,
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="CUSTOMER_CREATED",
+            entity_type="Customer",
+            entity_id=customer.id,
+            details={
+                "name": customer.name,
+                "email": customer.email,
+                "phone": customer.phone,
+                "address": customer.address,
+            },
+            ip_address=ip_address,
         )
 
         db.commit()
@@ -77,8 +105,11 @@ def update_customer(
     business_id: UUID,
     customer_id: UUID,
     update_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Customer:
-    """Update a customer belonging to a business."""
+    """Update a customer and record the changes atomically."""
 
     customer = get_customer(
         db,
@@ -87,11 +118,39 @@ def update_customer(
     )
 
     try:
+        changes = {}
+
+        for field in AUDITABLE_CUSTOMER_FIELDS:
+            if field in update_data:
+                old_value = getattr(customer, field)
+                new_value = update_data[field]
+
+                if old_value != new_value:
+                    changes[field] = {
+                        "old": old_value,
+                        "new": new_value,
+                    }
+
         customer = customer_repository.update_customer(
             db,
             customer,
             update_data,
         )
+
+        if changes:
+            create_audit_log(
+                db=db,
+                user_id=actor_user_id,
+                business_id=business_id,
+                action="CUSTOMER_UPDATED",
+                entity_type="Customer",
+                entity_id=customer.id,
+                details={
+                    "name": customer.name,
+                    "changes": changes,
+                },
+                ip_address=ip_address,
+            )
 
         db.commit()
         db.refresh(customer)
@@ -107,6 +166,9 @@ def delete_customer(
     db: Session,
     business_id: UUID,
     customer_id: UUID,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> None:
     """Delete a customer while preserving historical sales."""
 
@@ -116,10 +178,28 @@ def delete_customer(
         customer_id,
     )
 
+    customer_details = {
+        "name": customer.name,
+        "email": customer.email,
+        "phone": customer.phone,
+        "address": customer.address,
+    }
+
     try:
         customer_repository.delete_customer(
             db,
             customer,
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=actor_user_id,
+            business_id=business_id,
+            action="CUSTOMER_DELETED",
+            entity_type="Customer",
+            entity_id=customer_id,
+            details=customer_details,
+            ip_address=ip_address,
         )
 
         db.commit()
