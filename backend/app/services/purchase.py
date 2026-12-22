@@ -1,3 +1,4 @@
+
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from app.repositories import purchase as purchase_repository
 from app.repositories import supplier as supplier_repository
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.purchase import PurchaseResponse
+from app.services.audit import create_audit_log
 from app.services.inventory import (
     InventoryProductNotFoundError,
     _perform_stock_movement,
@@ -139,6 +141,29 @@ def _validate_product(
         )
 
 
+def _purchase_audit_snapshot(purchase: Purchase) -> dict:
+    """Build a JSON-safe snapshot of a purchase and its items."""
+
+    return {
+        "purchase_number": purchase.purchase_number,
+        "supplier_id": str(purchase.supplier_id),
+        "status": purchase.status,
+        "subtotal": str(purchase.subtotal),
+        "tax_amount": str(purchase.tax_amount),
+        "total_amount": str(purchase.total_amount),
+        "items": [
+            {
+                "product_id": str(item.product_id),
+                "quantity": str(item.quantity),
+                "received_quantity": str(item.received_quantity),
+                "unit_cost": str(item.unit_cost),
+                "line_total": str(item.line_total),
+            }
+            for item in purchase.items
+        ],
+    }
+
+
 def get_purchases(
     db: Session,
     business_id: UUID,
@@ -188,8 +213,10 @@ def create_purchase(
     business_id: UUID,
     created_by: UUID,
     purchase_data: dict,
+    *,
+    ip_address: str | None = None,
 ) -> Purchase:
-    """Create a purchase and its items without changing inventory."""
+    """Create a purchase, its items and its audit record atomically."""
 
     try:
         supplier_id = purchase_data["supplier_id"]
@@ -264,6 +291,39 @@ def create_purchase(
             },
         )
 
+        db.flush()
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=created_by,
+            action="PURCHASE_CREATED",
+            entity_type="Purchase",
+            entity_id=purchase.id,
+            details={
+                "purchase_number": purchase.purchase_number,
+                "supplier_id": str(supplier_id),
+                "subtotal": str(subtotal),
+                "tax_amount": str(tax_amount),
+                "total_amount": str(total_amount),
+                "items": [
+                    {
+                        "product_id": str(item["product_id"]),
+                        "quantity": str(item["quantity"]),
+                        "unit_cost": str(item["unit_cost"]),
+                        "line_total": str(
+                            _calculate_line_total(
+                                item["quantity"],
+                                item["unit_cost"],
+                            )
+                        ),
+                    }
+                    for item in items
+                ],
+            },
+            ip_address=ip_address,
+        )
+
         db.commit()
 
         return get_purchase(
@@ -271,6 +331,7 @@ def create_purchase(
             business_id,
             purchase.id,
         )
+
     except IntegrityError as exc:
         db.rollback()
 
@@ -291,8 +352,11 @@ def update_purchase(
     business_id: UUID,
     purchase_id: UUID,
     update_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Purchase:
-    """Update a draft purchase and its items."""
+    """Update a draft purchase and record the changes atomically."""
 
     try:
         purchase = purchase_repository.get_purchase_by_id_for_update(
@@ -310,6 +374,8 @@ def update_purchase(
             raise PurchaseNotEditableError(
                 "Only draft purchases can be edited."
             )
+
+        previous_snapshot = _purchase_audit_snapshot(purchase)
 
         if "supplier_id" in update_data:
             _validate_supplier(
@@ -389,6 +455,26 @@ def update_purchase(
             fields_to_update,
         )
 
+        db.flush()
+
+        updated_snapshot = _purchase_audit_snapshot(purchase)
+
+        if previous_snapshot != updated_snapshot:
+            create_audit_log(
+                db=db,
+                business_id=business_id,
+                user_id=actor_user_id,
+                action="PURCHASE_UPDATED",
+                entity_type="Purchase",
+                entity_id=purchase.id,
+                details={
+                    "purchase_number": purchase.purchase_number,
+                    "before": previous_snapshot,
+                    "after": updated_snapshot,
+                },
+                ip_address=ip_address,
+            )
+
         db.commit()
 
         return get_purchase(
@@ -406,8 +492,11 @@ def delete_purchase(
     db: Session,
     business_id: UUID,
     purchase_id: UUID,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> None:
-    """Delete a draft purchase that has no received items."""
+    """Delete a draft purchase and record its details atomically."""
 
     try:
         purchase = purchase_repository.get_purchase_by_id_for_update(
@@ -434,6 +523,19 @@ def delete_purchase(
                 "A purchase with received items cannot be deleted."
             )
 
+        purchase_snapshot = _purchase_audit_snapshot(purchase)
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=actor_user_id,
+            action="PURCHASE_DELETED",
+            entity_type="Purchase",
+            entity_id=purchase.id,
+            details=purchase_snapshot,
+            ip_address=ip_address,
+        )
+
         purchase_repository.delete_purchase(
             db,
             purchase,
@@ -452,6 +554,8 @@ def receive_purchase(
     purchase_id: UUID,
     received_by: UUID,
     receive_data: dict,
+    *,
+    ip_address: str | None = None,
 ) -> Purchase:
     """Receive purchase items and update inventory atomically."""
 
@@ -477,6 +581,8 @@ def receive_purchase(
                 "This purchase has already been fully received."
             )
 
+        previous_status = purchase.status
+
         purchase_items = {
             item.id: item
             for item in purchase.items
@@ -494,6 +600,8 @@ def receive_purchase(
             if item["purchase_item_id"] in purchase_items
             else str(item["purchase_item_id"]),
         )
+
+        received_audit_items = []
 
         for received_item in requested_items:
             purchase_item_id = received_item["purchase_item_id"]
@@ -535,6 +643,8 @@ def receive_purchase(
             if additional_notes:
                 movement_notes += f": {additional_notes}"
 
+            quantity_before = purchase_item.received_quantity
+
             try:
                 inventory, movement = _perform_stock_movement(
                     db=db,
@@ -545,6 +655,7 @@ def receive_purchase(
                     unit_cost=unit_cost,
                     created_by=received_by,
                     notes=movement_notes,
+                    ip_address=ip_address,
                 )
 
             except InventoryProductNotFoundError as exc:
@@ -556,6 +667,20 @@ def receive_purchase(
             movement.reference_id = purchase.id
 
             purchase_item.received_quantity += quantity_received
+
+            received_audit_items.append(
+                {
+                    "purchase_item_id": str(purchase_item.id),
+                    "product_id": str(purchase_item.product_id),
+                    "quantity_received": str(quantity_received),
+                    "received_quantity_before": str(quantity_before),
+                    "received_quantity_after": str(
+                        purchase_item.received_quantity
+                    ),
+                    "unit_cost": str(unit_cost),
+                    "stock_movement_id": str(movement.id),
+                }
+            )
 
             db.flush()
 
@@ -580,6 +705,25 @@ def receive_purchase(
             db,
             purchase,
             {"status": new_status},
+        )
+
+        db.flush()
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=received_by,
+            action="PURCHASE_RECEIVED",
+            entity_type="Purchase",
+            entity_id=purchase.id,
+            details={
+                "purchase_number": purchase.purchase_number,
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "items": received_audit_items,
+                "notes": receive_data.get("notes"),
+            },
+            ip_address=ip_address,
         )
 
         db.commit()

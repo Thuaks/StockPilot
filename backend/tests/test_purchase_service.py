@@ -377,6 +377,7 @@ def test_update_draft_purchase_successfully(
             ],
             "tax_amount": Decimal("200.00"),
         },
+        actor_user_id=user.id,
     )
 
     assert updated_purchase.subtotal == Decimal("4000.00")
@@ -417,6 +418,7 @@ def test_received_purchase_cannot_be_edited(
             business.id,
             purchase.id,
             {"tax_amount": Decimal("100.00")},
+            actor_user_id=user.id,
         )
 
 
@@ -446,6 +448,7 @@ def test_delete_draft_purchase_successfully(
         db_session,
         business.id,
         purchase_id,
+        actor_user_id=user.id,
     )
 
     assert db_session.get(Purchase, purchase_id) is None
@@ -485,6 +488,7 @@ def test_received_purchase_cannot_be_deleted(
             db_session,
             business.id,
             purchase.id,
+            actor_user_id=user.id,
         )
 
 
@@ -713,8 +717,8 @@ def test_receive_purchase_rejects_excess_quantity(
     assert inventory is None
 
     assert db_session.query(StockMovement).filter_by(
-    business_id=business.id,
-    product_id=product.id,
+        business_id=business.id,
+        product_id=product.id,
     ).count() == 0
 
     preserved_purchase = get_purchase(
@@ -884,6 +888,7 @@ def test_purchase_receiving_is_business_scoped(
         business_id=business.id,
         product_id=product.id,
     ).first() is None
+
 
 def test_cancelled_purchase_cannot_receive_stock(
     db_session,
@@ -1092,7 +1097,7 @@ def test_cancelled_purchase_does_not_create_stock_movements(
         reference_id=purchase.id,
     ).count() == 0
 
-    
+
 def test_create_purchase_handles_database_duplicate_purchase_number(
     db_session,
     create_business,
