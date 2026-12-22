@@ -11,6 +11,7 @@ from app.repositories import product as product_repository
 from app.repositories import sale as sale_repository
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.sale import SaleResponse
+from app.services.audit import create_audit_log
 from app.services.inventory import (
     InsufficientStockError,
     InventoryProductNotFoundError,
@@ -92,6 +93,40 @@ def _money(value: Decimal) -> Decimal:
         CENT,
         rounding=ROUND_HALF_UP,
     )
+
+
+def _serialize_sale_snapshot(sale: Sale) -> dict:
+    """Build a JSON-safe snapshot of a sale and its items."""
+
+    return {
+        "sale_number": sale.sale_number,
+        "customer_id": (
+            str(sale.customer_id)
+            if sale.customer_id is not None
+            else None
+        ),
+        "sale_source": sale.sale_source,
+        "status": sale.status,
+        "payment_status": sale.payment_status,
+        "subtotal": str(sale.subtotal),
+        "discount_amount": str(sale.discount_amount),
+        "tax_amount": str(sale.tax_amount),
+        "total_amount": str(sale.total_amount),
+        "items": [
+            {
+                "product_id": str(item.product_id),
+                "product_name": item.product_name,
+                "sku": item.sku,
+                "quantity": str(item.quantity),
+                "unit_price": str(item.unit_price),
+                "unit_cost": str(item.unit_cost),
+                "discount_amount": str(item.discount_amount),
+                "tax_amount": str(item.tax_amount),
+                "line_total": str(item.line_total),
+            }
+            for item in sale.items
+        ],
+    }
 
 
 def _validate_customer(
@@ -282,7 +317,7 @@ def _replace_sale_items(
     sale_id: UUID,
     existing_items: list,
     prepared_items: list[dict],
-) -> None:
+) -> list:
     """Replace all items belonging to a draft sale."""
 
     sale_repository.delete_sale_items(
@@ -290,8 +325,10 @@ def _replace_sale_items(
         existing_items,
     )
 
+    replacement_items = []
+
     for item in prepared_items:
-        sale_repository.create_sale_item(
+        new_item = sale_repository.create_sale_item(
             db=db,
             business_id=business_id,
             sale_id=sale_id,
@@ -306,6 +343,10 @@ def _replace_sale_items(
             tax_amount=item["tax_amount"],
             line_total=item["line_total"],
         )
+
+        replacement_items.append(new_item)
+
+    return replacement_items
 
 
 def get_sales(
@@ -330,6 +371,7 @@ def get_sales(
         page_size=page_size,
     )
 
+
 def get_sale(
     db: Session,
     business_id: UUID,
@@ -350,11 +392,14 @@ def get_sale(
 
     return sale
 
+
 def create_sale(
     db: Session,
     business_id: UUID,
     created_by: UUID,
     sale_data: dict,
+    *,
+    ip_address: str | None = None,
 ) -> Sale:
     """Create a draft sale without deducting inventory."""
 
@@ -439,6 +484,17 @@ def create_sale(
             totals,
         )
 
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=created_by,
+            action="SALE_CREATED",
+            entity_type="Sale",
+            entity_id=sale.id,
+            details=_serialize_sale_snapshot(sale),
+            ip_address=ip_address,
+        )
+
         db.commit()
 
         return get_sale(
@@ -467,6 +523,9 @@ def update_sale(
     business_id: UUID,
     sale_id: UUID,
     update_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Sale:
     """Update a draft sale and optionally replace its items."""
 
@@ -487,6 +546,8 @@ def update_sale(
                 "Only draft sales can be edited."
             )
 
+        before_snapshot = _serialize_sale_snapshot(sale)
+
         if "customer_id" in update_data:
             _validate_customer(
                 db,
@@ -494,9 +555,6 @@ def update_sale(
                 update_data["customer_id"],
             )
 
-        # Stored sale totals include both item-level and
-        # sale-level discounts/taxes. Recover the original
-        # sale-level amounts before recalculating totals.
         existing_item_discounts = sum(
             (item.discount_amount for item in sale.items),
             ZERO,
@@ -534,13 +592,13 @@ def update_sale(
                 sale_tax,
             )
 
-            _replace_sale_items(
+            sale.items = _replace_sale_items(
                 db,
                 business_id,
                 sale.id,
                 sale.items,
                 prepared_items,
-            )
+           )
 
         else:
             prepared_items = [
@@ -576,6 +634,23 @@ def update_sale(
             fields_to_update,
         )
 
+        after_snapshot = _serialize_sale_snapshot(sale)
+
+        if before_snapshot != after_snapshot:
+            create_audit_log(
+                db=db,
+                business_id=business_id,
+                user_id=actor_user_id,
+                action="SALE_UPDATED",
+                entity_type="Sale",
+                entity_id=sale.id,
+                details={
+                    "before": before_snapshot,
+                    "after": after_snapshot,
+                },
+                ip_address=ip_address,
+            )
+
         db.commit()
 
         return get_sale(
@@ -593,6 +668,9 @@ def delete_sale(
     db: Session,
     business_id: UUID,
     sale_id: UUID,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> None:
     """Delete a draft sale."""
 
@@ -618,6 +696,19 @@ def delete_sale(
                 "A sale with payment records cannot be deleted."
             )
 
+        snapshot = _serialize_sale_snapshot(sale)
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=actor_user_id,
+            action="SALE_DELETED",
+            entity_type="Sale",
+            entity_id=sale.id,
+            details=snapshot,
+            ip_address=ip_address,
+        )
+
         sale_repository.delete_sale(
             db,
             sale,
@@ -635,6 +726,8 @@ def complete_sale(
     business_id: UUID,
     sale_id: UUID,
     completed_by: UUID,
+    *,
+    ip_address: str | None = None,
 ) -> Sale:
     """Complete a sale and deduct inventory atomically."""
 
@@ -665,7 +758,8 @@ def complete_sale(
                 "A sale must contain at least one item."
             )
 
-        # Lock products in a consistent order to reduce deadlocks.
+        before_snapshot = _serialize_sale_snapshot(sale)
+
         ordered_items = sorted(
             sale.items,
             key=lambda item: str(item.product_id),
@@ -682,6 +776,7 @@ def complete_sale(
                     unit_cost=None,
                     created_by=completed_by,
                     notes=f"Sale {sale.sale_number}",
+                    ip_address=ip_address,
                 )
 
             except InventoryProductNotFoundError as exc:
@@ -701,7 +796,6 @@ def complete_sale(
             "status": "Completed",
         }
 
-        # A zero-value sale has no outstanding payment.
         if sale.total_amount == ZERO:
             fields_to_update["payment_status"] = "Paid"
 
@@ -709,6 +803,22 @@ def complete_sale(
             db,
             sale,
             fields_to_update,
+        )
+
+        after_snapshot = _serialize_sale_snapshot(sale)
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=completed_by,
+            action="SALE_COMPLETED",
+            entity_type="Sale",
+            entity_id=sale.id,
+            details={
+                "before": before_snapshot,
+                "after": after_snapshot,
+            },
+            ip_address=ip_address,
         )
 
         db.commit()
@@ -729,6 +839,9 @@ def record_payment(
     business_id: UUID,
     sale_id: UUID,
     payment_data: dict,
+    *,
+    actor_user_id: UUID,
+    ip_address: str | None = None,
 ) -> Sale:
     """Record a completed payment against a completed sale."""
 
@@ -774,7 +887,7 @@ def record_payment(
                 f"Payment exceeds the outstanding balance of {outstanding_amount}."
             )
 
-        sale_repository.create_payment(
+        payment = sale_repository.create_payment(
             db=db,
             business_id=business_id,
             sale_id=sale.id,
@@ -797,12 +910,33 @@ def record_payment(
         else:
             payment_status = "Unpaid"
 
+        previous_payment_status = sale.payment_status
+
         sale_repository.update_sale(
             db,
             sale,
             {
                 "payment_status": payment_status,
             },
+        )
+
+        create_audit_log(
+            db=db,
+            business_id=business_id,
+            user_id=actor_user_id,
+            action="SALE_PAYMENT_RECORDED",
+            entity_type="Payment",
+            entity_id=payment.id,
+            details={
+                "sale_id": str(sale.id),
+                "sale_number": sale.sale_number,
+                "amount": str(payment.amount),
+                "payment_method": payment.payment_method,
+                "transaction_reference": payment.transaction_reference,
+                "payment_status_before": previous_payment_status,
+                "payment_status_after": payment_status,
+            },
+            ip_address=ip_address,
         )
 
         db.commit()

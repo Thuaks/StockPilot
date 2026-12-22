@@ -13,6 +13,7 @@ from app.models.sale_item import SaleItem
 from app.models.payment import Payment
 from app.models.stock_movement import StockMovement
 from app.models.user import User
+from app.models.audit_log import AuditLog
 from sqlalchemy.exc import IntegrityError
 from app.services.sale import (
     SaleAlreadyCompletedError,
@@ -410,6 +411,7 @@ def test_update_draft_sale_successfully(
             "discount_amount": Decimal("50.00"),
             "tax_amount": Decimal("100.00"),
         },
+        actor_user_id=user.id,
     )
 
     assert updated_sale.subtotal == Decimal("3600.00")
@@ -465,6 +467,7 @@ def test_update_sale_without_replacing_items_preserves_totals(
         {
             "tax_amount": Decimal("50.00"),
         },
+        actor_user_id=user.id,
     )
 
     assert updated_sale.subtotal == Decimal("1700.00")
@@ -502,6 +505,7 @@ def test_completed_sale_cannot_be_edited(
             {
                 "tax_amount": Decimal("100.00"),
             },
+            actor_user_id=user.id,
         )
 
 
@@ -529,6 +533,7 @@ def test_delete_draft_sale_successfully(
         db_session,
         business.id,
         sale_id,
+        actor_user_id=user.id,
     )
 
     assert db_session.get(Sale, sale_id) is None
@@ -564,6 +569,7 @@ def test_completed_sale_cannot_be_deleted(
             db_session,
             business.id,
             sale.id,
+            actor_user_id=user.id,
         )
 
 
@@ -783,6 +789,7 @@ def test_record_partial_and_full_payments(
             "amount": Decimal("1000.00"),
             "payment_method": "Cash",
         },
+        actor_user_id=user.id,
     )
 
     assert first_payment.payment_status == "Partially Paid"
@@ -797,6 +804,7 @@ def test_record_partial_and_full_payments(
             "payment_method": "M-Pesa",
             "transaction_reference": "MPESA123456",
         },
+        actor_user_id=user.id,
     )
 
     assert second_payment.payment_status == "Paid"
@@ -847,6 +855,7 @@ def test_record_payment_rejects_overpayment(
                 "amount": Decimal("1800.00"),
                 "payment_method": "Cash",
             },
+            actor_user_id=user.id,
         )
 
     assert db_session.query(Payment).filter_by(
@@ -887,6 +896,7 @@ def test_payment_cannot_be_recorded_for_draft_sale(
                 "amount": Decimal("100.00"),
                 "payment_method": "Cash",
             },
+            actor_user_id=user.id,
         )
 def test_create_sale_handles_database_duplicate_sale_number(
     db_session,

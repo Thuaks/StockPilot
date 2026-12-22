@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -45,6 +45,15 @@ router = APIRouter(
     prefix="/sales",
     tags=["Sales"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -107,6 +116,7 @@ def retrieve_sale(
 )
 def create_new_sale(
     payload: SaleCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager", "Staff")
     ),
@@ -120,6 +130,7 @@ def create_new_sale(
             business_id=membership.business_id,
             created_by=membership.user_id,
             sale_data=payload.model_dump(),
+            ip_address=get_request_ip(request),
         )
 
     except SaleCustomerNotFoundError as exc:
@@ -154,6 +165,7 @@ def create_new_sale(
 def update_existing_sale(
     sale_id: UUID,
     payload: SaleUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -169,6 +181,8 @@ def update_existing_sale(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SaleNotFoundError as exc:
@@ -208,6 +222,7 @@ def update_existing_sale(
 )
 def delete_existing_sale(
     sale_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -220,6 +235,8 @@ def delete_existing_sale(
             db=db,
             business_id=membership.business_id,
             sale_id=sale_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SaleNotFoundError as exc:
@@ -241,6 +258,7 @@ def delete_existing_sale(
 )
 def complete_existing_sale(
     sale_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager", "Staff")
     ),
@@ -254,6 +272,7 @@ def complete_existing_sale(
             business_id=membership.business_id,
             sale_id=sale_id,
             completed_by=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SaleNotFoundError as exc:
@@ -294,6 +313,7 @@ def complete_existing_sale(
 def add_sale_payment(
     sale_id: UUID,
     payload: PaymentCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager", "Staff")
     ),
@@ -307,6 +327,8 @@ def add_sale_payment(
             business_id=membership.business_id,
             sale_id=sale_id,
             payment_data=payload.model_dump(),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except SaleNotFoundError as exc:
