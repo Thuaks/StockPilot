@@ -1,6 +1,7 @@
+
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -41,6 +42,15 @@ router = APIRouter(
     prefix="/purchases",
     tags=["Purchases"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -103,6 +113,7 @@ def retrieve_purchase(
 )
 def create_new_purchase(
     payload: PurchaseCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -116,6 +127,7 @@ def create_new_purchase(
             business_id=membership.business_id,
             created_by=membership.user_id,
             purchase_data=payload.model_dump(),
+            ip_address=get_request_ip(request),
         )
 
     except PurchaseSupplierNotFoundError as exc:
@@ -144,6 +156,7 @@ def create_new_purchase(
 def update_existing_purchase(
     purchase_id: UUID,
     payload: PurchaseUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -159,6 +172,8 @@ def update_existing_purchase(
             update_data=payload.model_dump(
                 exclude_unset=True
             ),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except PurchaseNotFoundError as exc:
@@ -192,6 +207,7 @@ def update_existing_purchase(
 )
 def delete_existing_purchase(
     purchase_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -204,6 +220,8 @@ def delete_existing_purchase(
             db=db,
             business_id=membership.business_id,
             purchase_id=purchase_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except PurchaseNotFoundError as exc:
@@ -226,6 +244,7 @@ def delete_existing_purchase(
 def receive_purchase_items(
     purchase_id: UUID,
     payload: PurchaseReceiveRequest,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -240,6 +259,7 @@ def receive_purchase_items(
             purchase_id=purchase_id,
             received_by=membership.user_id,
             receive_data=payload.model_dump(),
+            ip_address=get_request_ip(request),
         )
 
     except PurchaseNotFoundError as exc:
