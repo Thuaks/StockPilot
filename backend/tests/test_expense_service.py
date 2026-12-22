@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.expense import Expense
 from app.models.user import User
@@ -60,6 +61,13 @@ def create_user(db_session):
 
 
 @pytest.fixture
+def actor_user(create_user):
+    """Provide a user who performs expense operations."""
+
+    return create_user()
+
+
+@pytest.fixture
 def expense_data():
     """Provide valid expense creation data."""
 
@@ -82,36 +90,55 @@ def expense_data():
 def test_create_expense_successfully(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
     assert expense.id is not None
     assert expense.business_id == business.id
-    assert expense.created_by == user.id
+    assert expense.created_by == actor_user.id
     assert expense.category == "Rent"
     assert expense.description == "December office rent"
     assert expense.amount == Decimal("15000.00")
     assert expense.expense_date == date(2026, 12, 1)
     assert expense.payment_method == "M-Pesa"
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_CREATED",
+            entity_type="Expense",
+            entity_id=expense.id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details == {
+        "category": "Rent",
+        "description": "December office rent",
+        "amount": "15000.00",
+        "expense_date": "2026-12-01",
+        "payment_method": "M-Pesa",
+        "created_by": str(actor_user.id),
+    }
+
 
 def test_create_expense_without_optional_description(
     db_session,
     create_business,
-    create_user,
+    actor_user,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
@@ -120,26 +147,37 @@ def test_create_expense_without_optional_description(
         amount=Decimal("500.00"),
         expense_date=date(2026, 12, 10),
         payment_method="Cash",
-        created_by=user.id,
+        created_by=actor_user.id,
     )
 
     assert expense.category == "Transport"
     assert expense.description is None
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_CREATED",
+            entity_type="Expense",
+            entity_id=expense.id,
+        )
+        .one()
+    )
+
+    assert audit_log.details["description"] is None
+
 
 def test_get_expense_successfully(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -170,17 +208,16 @@ def test_get_expense_rejects_nonexistent_expense(
 def test_expense_cannot_be_accessed_from_another_business(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
     another_business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -195,11 +232,10 @@ def test_expense_cannot_be_accessed_from_another_business(
 def test_get_expenses_returns_only_business_expenses(
     db_session,
     create_business,
-    create_user,
+    actor_user,
 ):
     business = create_business()
     another_business = create_business()
-    user = create_user()
 
     first_expense = create_expense(
         db_session,
@@ -208,7 +244,7 @@ def test_get_expenses_returns_only_business_expenses(
         Decimal("15000.00"),
         date(2026, 12, 1),
         "M-Pesa",
-        user.id,
+        actor_user.id,
     )
 
     second_expense = create_expense(
@@ -218,7 +254,7 @@ def test_get_expenses_returns_only_business_expenses(
         Decimal("500.00"),
         date(2026, 12, 10),
         "Cash",
-        user.id,
+        actor_user.id,
     )
 
     create_expense(
@@ -228,7 +264,7 @@ def test_get_expenses_returns_only_business_expenses(
         Decimal("2000.00"),
         date(2026, 12, 5),
         "Bank",
-        user.id,
+        actor_user.id,
     )
 
     expenses = get_expenses(
@@ -263,10 +299,9 @@ def test_get_expenses_returns_empty_list_for_business_without_expenses(
 def test_get_expenses_filters_by_category(
     db_session,
     create_business,
-    create_user,
+    actor_user,
 ):
     business = create_business()
-    user = create_user()
 
     rent = create_expense(
         db_session,
@@ -275,7 +310,7 @@ def test_get_expenses_filters_by_category(
         Decimal("15000.00"),
         date(2026, 12, 1),
         "M-Pesa",
-        user.id,
+        actor_user.id,
     )
 
     create_expense(
@@ -285,7 +320,7 @@ def test_get_expenses_filters_by_category(
         Decimal("500.00"),
         date(2026, 12, 10),
         "Cash",
-        user.id,
+        actor_user.id,
     )
 
     expenses = get_expenses(
@@ -301,10 +336,9 @@ def test_get_expenses_filters_by_category(
 def test_get_expenses_filters_by_date_range(
     db_session,
     create_business,
-    create_user,
+    actor_user,
 ):
     business = create_business()
-    user = create_user()
 
     create_expense(
         db_session,
@@ -313,7 +347,7 @@ def test_get_expenses_filters_by_date_range(
         Decimal("15000.00"),
         date(2026, 12, 1),
         "M-Pesa",
-        user.id,
+        actor_user.id,
     )
 
     included_expense = create_expense(
@@ -323,7 +357,7 @@ def test_get_expenses_filters_by_date_range(
         Decimal("500.00"),
         date(2026, 12, 10),
         "Cash",
-        user.id,
+        actor_user.id,
     )
 
     create_expense(
@@ -333,7 +367,7 @@ def test_get_expenses_filters_by_date_range(
         Decimal("2000.00"),
         date(2026, 12, 20),
         "Bank",
-        user.id,
+        actor_user.id,
     )
 
     expenses = get_expenses(
@@ -350,10 +384,9 @@ def test_get_expenses_filters_by_date_range(
 def test_get_expenses_applies_pagination(
     db_session,
     create_business,
-    create_user,
+    actor_user,
 ):
     business = create_business()
-    user = create_user()
 
     for day in range(1, 4):
         create_expense(
@@ -363,7 +396,7 @@ def test_get_expenses_applies_pagination(
             Decimal("500.00"),
             date(2026, 12, day),
             "Cash",
-            user.id,
+            actor_user.id,
         )
 
     expenses = get_expenses(
@@ -380,16 +413,15 @@ def test_get_expenses_applies_pagination(
 def test_update_expense_successfully(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -402,6 +434,7 @@ def test_update_expense_successfully(
             "amount": Decimal("2500.00"),
             "payment_method": "Bank",
         },
+        actor_user_id=actor_user.id,
     )
 
     assert updated_expense.category == "Utilities"
@@ -409,20 +442,48 @@ def test_update_expense_successfully(
     assert updated_expense.payment_method == "Bank"
     assert updated_expense.description == "December office rent"
 
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_UPDATED",
+            entity_type="Expense",
+            entity_id=expense.id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details["before"] == {
+        "category": "Rent",
+        "description": "December office rent",
+        "amount": "15000.00",
+        "expense_date": "2026-12-01",
+        "payment_method": "M-Pesa",
+        "created_by": str(actor_user.id),
+    }
+    assert audit_log.details["after"] == {
+        "category": "Utilities",
+        "description": "December office rent",
+        "amount": "2500.00",
+        "expense_date": "2026-12-01",
+        "payment_method": "Bank",
+        "created_by": str(actor_user.id),
+    }
+
 
 def test_update_expense_can_clear_description(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -431,25 +492,70 @@ def test_update_expense_can_clear_description(
         business.id,
         expense.id,
         {"description": None},
+        actor_user_id=actor_user.id,
     )
 
     assert updated_expense.description is None
 
 
-def test_update_expense_rejects_expense_from_another_business(
+def test_update_expense_without_changes_does_not_create_audit_log(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    another_business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
+        **expense_data(),
+    )
+
+    initial_count = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_UPDATED",
+            entity_id=expense.id,
+        )
+        .count()
+    )
+
+    update_expense(
+        db_session,
+        business.id,
+        expense.id,
+        {"category": "Rent"},
+        actor_user_id=actor_user.id,
+    )
+
+    final_count = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_UPDATED",
+            entity_id=expense.id,
+        )
+        .count()
+    )
+
+    assert initial_count == 0
+    assert final_count == 0
+
+
+def test_update_expense_rejects_expense_from_another_business(
+    db_session,
+    create_business,
+    actor_user,
+    expense_data,
+):
+    business = create_business()
+    another_business = create_business()
+
+    expense = create_expense(
+        db_session,
+        business.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -459,48 +565,71 @@ def test_update_expense_rejects_expense_from_another_business(
             another_business.id,
             expense.id,
             {"category": "Unauthorized Update"},
+            actor_user_id=actor_user.id,
         )
 
 
 def test_delete_expense_successfully(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
+
+    expense_id = expense.id
 
     delete_expense(
         db_session,
         business.id,
-        expense.id,
+        expense_id,
+        actor_user_id=actor_user.id,
     )
 
-    assert db_session.get(Expense, expense.id) is None
+    assert db_session.get(Expense, expense_id) is None
+
+    audit_log = (
+        db_session.query(AuditLog)
+        .filter_by(
+            action="EXPENSE_DELETED",
+            entity_type="Expense",
+            entity_id=expense_id,
+        )
+        .one()
+    )
+
+    assert audit_log.user_id == actor_user.id
+    assert audit_log.business_id == business.id
+    assert audit_log.details == {
+        "category": "Rent",
+        "description": "December office rent",
+        "amount": "15000.00",
+        "expense_date": "2026-12-01",
+        "payment_method": "M-Pesa",
+        "created_by": str(actor_user.id),
+    }
 
 
 def test_delete_expense_rejects_expense_from_another_business(
     db_session,
     create_business,
-    create_user,
+    actor_user,
     expense_data,
 ):
     business = create_business()
     another_business = create_business()
-    user = create_user()
 
     expense = create_expense(
         db_session,
         business.id,
-        created_by=user.id,
+        created_by=actor_user.id,
         **expense_data(),
     )
 
@@ -509,6 +638,7 @@ def test_delete_expense_rejects_expense_from_another_business(
             db_session,
             another_business.id,
             expense.id,
+            actor_user_id=actor_user.id,
         )
 
     assert db_session.get(Expense, expense.id) is not None

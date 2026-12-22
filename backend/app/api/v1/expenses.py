@@ -2,7 +2,7 @@
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -32,6 +32,15 @@ router = APIRouter(
     prefix="/expenses",
     tags=["Expenses"],
 )
+
+
+def get_request_ip(request: Request) -> str | None:
+    """Return the direct client IP address when available."""
+
+    if request.client is None:
+        return None
+
+    return request.client.host
 
 
 @router.get(
@@ -115,6 +124,7 @@ def retrieve_expense(
 )
 def create_new_expense(
     payload: ExpenseCreate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -131,6 +141,7 @@ def create_new_expense(
         expense_date=payload.expense_date,
         payment_method=payload.payment_method,
         created_by=membership.user_id,
+        ip_address=get_request_ip(request),
     )
 
 
@@ -141,6 +152,7 @@ def create_new_expense(
 def update_existing_expense(
     expense_id: UUID,
     payload: ExpenseUpdate,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -154,6 +166,8 @@ def update_existing_expense(
             business_id=membership.business_id,
             expense_id=expense_id,
             update_data=payload.model_dump(exclude_unset=True),
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except ExpenseNotFoundError as exc:
@@ -169,6 +183,7 @@ def update_existing_expense(
 )
 def delete_existing_expense(
     expense_id: UUID,
+    request: Request,
     membership: BusinessMembership = Depends(
         require_roles("Owner", "Manager")
     ),
@@ -181,6 +196,8 @@ def delete_existing_expense(
             db=db,
             business_id=membership.business_id,
             expense_id=expense_id,
+            actor_user_id=membership.user_id,
+            ip_address=get_request_ip(request),
         )
 
     except ExpenseNotFoundError as exc:
