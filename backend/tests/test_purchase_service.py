@@ -1270,3 +1270,57 @@ def test_create_purchase_does_not_hide_other_integrity_errors(
             user.id,
             purchase_data(supplier, product),
         )
+def test_update_purchase_audit_records_replacement_items(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+
+    first_product = create_product(business)
+    second_product = create_product(
+        business,
+        name="USB Keyboard",
+        sku=f"KB-{uuid.uuid4().hex[:8].upper()}",
+    )
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, first_product),
+    )
+
+    update_purchase(
+        db_session,
+        business.id,
+        purchase.id,
+        {
+            "items": [
+                {
+                    "product_id": second_product.id,
+                    "quantity": Decimal("5.000"),
+                    "unit_cost": Decimal("800.00"),
+                }
+            ]
+        },
+        actor_user_id=user.id,
+    )
+
+    audit_log = db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+        action="PURCHASE_UPDATED",
+        entity_id=purchase.id,
+    ).one()
+
+    after_items = audit_log.details["after"]["items"]
+
+    assert len(after_items) == 1
+    assert after_items[0]["product_id"] == str(second_product.id)
+    assert after_items[0]["quantity"] == "5.000"
+    assert after_items[0]["unit_cost"] == "800.00"

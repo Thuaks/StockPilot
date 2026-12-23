@@ -457,6 +457,10 @@ def update_purchase(
 
         db.flush()
 
+        # Reload the items relationship so the audit snapshot
+        # contains the replacement items rather than stale objects.
+        db.expire(purchase, ["items"])
+
         updated_snapshot = _purchase_audit_snapshot(purchase)
 
         if previous_snapshot != updated_snapshot:
