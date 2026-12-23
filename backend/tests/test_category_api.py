@@ -439,6 +439,71 @@ def test_staff_can_view_but_cannot_create_categories(
     assert create_response.status_code == 403
 
 
+def test_staff_cannot_update_category(
+    client,
+    db_session,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Staff")
+
+    category = Category(
+        business_id=business.id,
+        name="Original Category",
+        description="Original description",
+    )
+    db_session.add(category)
+    db_session.flush()
+
+    response = client.patch(
+        f"/api/v1/categories/{category.id}",
+        headers=authenticated_headers(user, business),
+        json={
+            "name": "Updated Category",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_staff_cannot_delete_category(
+    client,
+    db_session,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Staff")
+
+    category = Category(
+        business_id=business.id,
+        name="Protected Category",
+        description="Must not be deleted by Staff",
+    )
+    db_session.add(category)
+    db_session.flush()
+
+    category_id = category.id
+
+    response = client.delete(
+        f"/api/v1/categories/{category_id}",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 403
+
+    db_session.expire_all()
+    assert db_session.get(Category, category_id) is not None
+
+
+
 def test_business_cannot_access_another_business_category(
     client,
     db_session,

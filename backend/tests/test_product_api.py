@@ -366,6 +366,79 @@ def test_staff_can_view_but_cannot_modify_products(
     assert create_response.status_code == 403
 
 
+def test_staff_cannot_update_product(
+    client,
+    db_session,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Staff")
+
+    product = Product(
+        business_id=business.id,
+        name="Original Product",
+        sku="STAFF-UPDATE-001",
+        cost_price=Decimal("500.00"),
+        selling_price=Decimal("800.00"),
+    )
+    db_session.add(product)
+    db_session.flush()
+
+    response = client.patch(
+        f"/api/v1/products/{product.id}",
+        headers=authenticated_headers(user, business),
+        json={
+            "name": "Updated Product",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_staff_cannot_deactivate_product(
+    client,
+    db_session,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business, role="Staff")
+
+    product = Product(
+        business_id=business.id,
+        name="Protected Product",
+        sku="STAFF-DELETE-001",
+        cost_price=Decimal("300.00"),
+        selling_price=Decimal("500.00"),
+        is_active=True,
+    )
+    db_session.add(product)
+    db_session.flush()
+
+    product_id = product.id
+
+    response = client.delete(
+        f"/api/v1/products/{product_id}",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 403
+
+    db_session.expire_all()
+    unchanged_product = db_session.get(Product, product_id)
+
+    assert unchanged_product is not None
+    assert unchanged_product.is_active is True
+
+
+
 def test_business_cannot_access_another_business_product(
     client,
     db_session,

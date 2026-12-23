@@ -294,3 +294,27 @@ def test_staff_can_access_permitted_endpoint(
 
     assert response.status_code == 200
     assert response.json()["role"] == "Staff"
+def test_inactive_business_is_rejected_by_membership_dependency(
+    authorization_client,
+    create_user,
+    create_business,
+    create_membership,
+):
+    user = create_user()
+    business = create_business(is_active=False)
+    create_membership(user, business)
+
+    test_app = authorization_client.app
+
+    @test_app.get("/protected/membership")
+    def protected_membership(
+        membership=Depends(require_roles("Owner")),
+    ):
+        return {"message": "Access granted"}
+
+    response = authorization_client.get(
+        "/protected/membership",
+        headers=authenticated_headers(user, business),
+    )
+
+    assert response.status_code == 403
