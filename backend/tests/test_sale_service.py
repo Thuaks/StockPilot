@@ -3,18 +3,18 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.customer import Customer
 from app.models.inventory import Inventory
+from app.models.payment import Payment
 from app.models.product import Product
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
-from app.models.payment import Payment
 from app.models.stock_movement import StockMovement
 from app.models.user import User
-from app.models.audit_log import AuditLog
-from sqlalchemy.exc import IntegrityError
 from app.services.sale import (
     SaleAlreadyCompletedError,
     SaleCustomerNotFoundError,
@@ -224,6 +224,79 @@ def test_create_sale_successfully(
     ).first() is None
 
 
+def test_create_sale_calculates_fractional_quantity_correctly(
+    db_session,
+    create_business,
+    create_user,
+    create_product,
+    sale_data,
+):
+    business = create_business()
+    user = create_user()
+    product = create_product(
+        business,
+        selling_price=Decimal("10.00"),
+    )
+
+    sale = create_sale(
+        db_session,
+        business.id,
+        user.id,
+        sale_data(
+            product,
+            items=[
+                {
+                    "product_id": product.id,
+                    "quantity": Decimal("0.125"),
+                    "discount_amount": Decimal("0.00"),
+                    "tax_amount": Decimal("0.00"),
+                }
+            ],
+        ),
+    )
+
+    assert sale.subtotal == Decimal("1.25")
+    assert sale.total_amount == Decimal("1.25")
+    assert sale.items[0].quantity == Decimal("0.125")
+    assert sale.items[0].line_total == Decimal("1.25")
+
+
+def test_create_sale_rounds_half_cent_using_round_half_up(
+    db_session,
+    create_business,
+    create_user,
+    create_product,
+    sale_data,
+):
+    business = create_business()
+    user = create_user()
+    product = create_product(
+        business,
+        selling_price=Decimal("5.00"),
+    )
+
+    sale = create_sale(
+        db_session,
+        business.id,
+        user.id,
+        sale_data(
+            product,
+            items=[
+                {
+                    "product_id": product.id,
+                    "quantity": Decimal("0.001"),
+                    "discount_amount": Decimal("0.00"),
+                    "tax_amount": Decimal("0.00"),
+                }
+            ],
+        ),
+    )
+
+    assert sale.subtotal == Decimal("0.01")
+    assert sale.total_amount == Decimal("0.01")
+    assert sale.items[0].line_total == Decimal("0.01")
+
+
 def test_create_sale_rejects_duplicate_sale_number(
     db_session,
     create_business,
@@ -367,6 +440,7 @@ def test_sale_listing_is_business_scoped(
     assert len(result.items) == 1
     assert result.items[0].id == first_sale.id
     assert result.items[0].id != second_sale.id
+
 
 def test_update_draft_sale_successfully(
     db_session,
@@ -877,7 +951,6 @@ def test_record_payment_rejects_overpayment(
     ).payment_status == "Unpaid"
 
 
-
 def test_record_payment_rolls_back_when_audit_logging_fails(
     db_session,
     create_business,
@@ -958,6 +1031,7 @@ def test_record_payment_rolls_back_when_audit_logging_fails(
 
     assert preserved_sale.payment_status == "Unpaid"
 
+
 def test_payment_cannot_be_recorded_for_draft_sale(
     db_session,
     create_business,
@@ -987,6 +1061,8 @@ def test_payment_cannot_be_recorded_for_draft_sale(
             },
             actor_user_id=user.id,
         )
+
+
 def test_create_sale_handles_database_duplicate_sale_number(
     db_session,
     create_business,

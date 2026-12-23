@@ -382,9 +382,85 @@ def test_update_draft_purchase_successfully(
         actor_user_id=user.id,
     )
 
+
+def test_update_purchase_tax_only_preserves_subtotal(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+    product = create_product(business)
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, product),
+    )
+
+    updated_purchase = update_purchase(
+        db_session,
+        business.id,
+        purchase.id,
+        {"tax_amount": Decimal("300.00")},
+        actor_user_id=user.id,
+    )
+
+    assert updated_purchase.subtotal == Decimal("5000.00")
+    assert updated_purchase.tax_amount == Decimal("300.00")
+    assert updated_purchase.total_amount == Decimal("5300.00")
+
+
+def test_update_purchase_items_only_preserves_tax(
+    db_session,
+    create_business,
+    create_user,
+    create_supplier,
+    create_product,
+    purchase_data,
+):
+    business = create_business()
+    user = create_user()
+    supplier = create_supplier(business)
+
+    first_product = create_product(business)
+    second_product = create_product(
+        business,
+        name="USB Keyboard",
+        sku=f"KB-{uuid.uuid4().hex[:8].upper()}",
+    )
+
+    purchase = create_purchase(
+        db_session,
+        business.id,
+        user.id,
+        purchase_data(supplier, first_product),
+    )
+
+    updated_purchase = update_purchase(
+        db_session,
+        business.id,
+        purchase.id,
+        {
+            "items": [
+                {
+                    "product_id": second_product.id,
+                    "quantity": Decimal("5.000"),
+                    "unit_cost": Decimal("800.00"),
+                }
+            ]
+        },
+        actor_user_id=user.id,
+    )
+
     assert updated_purchase.subtotal == Decimal("4000.00")
-    assert updated_purchase.tax_amount == Decimal("200.00")
-    assert updated_purchase.total_amount == Decimal("4200.00")
+    assert updated_purchase.tax_amount == Decimal("160.00")
+    assert updated_purchase.total_amount == Decimal("4160.00")
 
     assert len(updated_purchase.items) == 1
     assert updated_purchase.items[0].product_id == second_product.id
