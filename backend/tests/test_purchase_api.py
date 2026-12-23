@@ -1081,3 +1081,57 @@ def test_purchase_listing_returns_empty_paginated_response_for_another_business(
     assert data["page"] == 1
     assert data["page_size"] == 20
     assert data["pages"] == 0
+
+
+def test_receiving_purchase_rejects_duplicate_item_ids(
+    client,
+    create_user,
+    create_business,
+    create_membership,
+    authenticated_headers,
+    create_purchase_record,
+    db_session,
+):
+    user = create_user()
+    business = create_business()
+    create_membership(user, business)
+
+    purchase, item, product = create_purchase_record(
+        business,
+        user,
+    )
+
+    response = client.post(
+        f"/api/v1/purchases/{purchase.id}/receive",
+        headers=authenticated_headers(user, business),
+        json={
+            "items": [
+                {
+                    "purchase_item_id": str(item.id),
+                    "quantity_received": "5.000",
+                },
+                {
+                    "purchase_item_id": str(item.id),
+                    "quantity_received": "5.000",
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 422
+
+    db_session.refresh(purchase)
+    db_session.refresh(item)
+
+    assert purchase.status == "Draft"
+    assert item.received_quantity == Decimal("0.000")
+
+    assert db_session.query(Inventory).filter_by(
+        business_id=business.id,
+        product_id=product.id,
+    ).count() == 0
+
+    assert db_session.query(StockMovement).filter_by(
+        business_id=business.id,
+        product_id=product.id,
+    ).count() == 0

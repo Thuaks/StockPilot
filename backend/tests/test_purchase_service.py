@@ -5,6 +5,8 @@ from decimal import Decimal
 import pytest
 
 from sqlalchemy.exc import IntegrityError
+
+from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.inventory import Inventory
 from app.models.product import Product
@@ -1004,6 +1006,12 @@ def test_receive_purchase_rolls_back_all_items_when_later_item_fails(
         if item.product_id == second_product.id
     )
 
+    # Capture the audit count after purchase creation.
+    # The purchase creation audit record must remain.
+    initial_audit_count = db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count()
+
     # The first item is valid. The second exceeds its ordered quantity.
     with pytest.raises(PurchaseQuantityExceededError):
         receive_purchase(
@@ -1050,6 +1058,18 @@ def test_receive_purchase_rolls_back_all_items_when_later_item_fails(
         ).count()
 
         assert movement_count == 0
+
+    # No stock movements from the failed receipt should survive.
+    assert db_session.query(StockMovement).filter_by(
+        business_id=business.id,
+        reference_type="purchase",
+        reference_id=purchase.id,
+    ).count() == 0
+
+    # No audit records from the failed receipt should survive.
+    assert db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count() == initial_audit_count
 
 
 def test_cancelled_purchase_does_not_create_stock_movements(

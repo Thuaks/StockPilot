@@ -673,6 +673,10 @@ def test_complete_sale_rejects_insufficient_stock_atomically(
         ),
     )
 
+    initial_audit_count = db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count()
+
     with pytest.raises(SaleInsufficientStockError):
         complete_sale(
             db_session,
@@ -698,6 +702,10 @@ def test_complete_sale_rejects_insufficient_stock_atomically(
         reference_type="sale",
         reference_id=sale.id,
     ).count() == 0
+
+    assert db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count() == initial_audit_count
 
     preserved_sale = get_sale(
         db_session,
