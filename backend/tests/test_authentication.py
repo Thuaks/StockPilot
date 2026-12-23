@@ -1,9 +1,14 @@
 
+from types import SimpleNamespace
+
+import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.security import verify_password
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.services import auth_service
 from app.services.auth_service import (
     authenticate_user,
     register_user,
@@ -65,6 +70,81 @@ def test_duplicate_email_registration_is_rejected(db_session):
     assert len(users) == 1
 
 
+def test_concurrent_duplicate_email_violation_is_handled(
+    db_session,
+    monkeypatch,
+):
+    error = IntegrityError(
+        "INSERT INTO users",
+        {},
+        SimpleNamespace(
+            diag=SimpleNamespace(
+                constraint_name="ix_users_email",
+            )
+        ),
+    )
+
+    def raise_duplicate_email(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(
+        auth_service,
+        "create_user",
+        raise_duplicate_email,
+    )
+
+    result = register_user(
+        db=db_session,
+        full_name="Second User",
+        email="alex@example.com",
+        password="StrongPassword123!",
+    )
+
+    assert result is None
+
+
+def test_unrelated_integrity_error_is_reraised(
+    db_session,
+    monkeypatch,
+):
+    error = IntegrityError(
+        "INSERT INTO refresh_tokens",
+        {},
+        SimpleNamespace(
+            diag=SimpleNamespace(
+                constraint_name="some_other_constraint",
+            )
+        ),
+    )
+
+    def raise_integrity_error(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(
+        auth_service,
+        "_issue_token_pair",
+        raise_integrity_error,
+    )
+
+    with pytest.raises(IntegrityError) as exc_info:
+        register_user(
+            db=db_session,
+            full_name="New User",
+            email="newuser@example.com",
+            password="StrongPassword123!",
+        )
+
+    assert exc_info.value is error
+
+    user = db_session.scalar(
+        select(User).where(
+            User.email == "newuser@example.com"
+        )
+    )
+
+    assert user is None
+
+
 def test_user_login_with_correct_credentials(db_session):
     register_user(
         db=db_session,
@@ -103,16 +183,14 @@ def test_user_login_with_wrong_password_is_rejected(db_session):
 
 
 def test_inactive_user_cannot_login(db_session):
+    from app.core.security import hash_password
+
     user = User(
         full_name="Inactive User",
         email="inactive@example.com",
-        password_hash="",
+        password_hash=hash_password("StrongPassword123!"),
         is_active=False,
     )
-
-    from app.core.security import hash_password
-
-    user.password_hash = hash_password("StrongPassword123!")
 
     db_session.add(user)
     db_session.flush()

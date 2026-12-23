@@ -27,6 +27,23 @@ from app.repositories.user import (
 )
 
 
+USER_EMAIL_UNIQUE_INDEX = "ix_users_email"
+
+
+def _is_duplicate_email_error(error: IntegrityError) -> bool:
+    """Check whether PostgreSQL reports a users email uniqueness violation."""
+
+    original_error = error.orig
+    diagnostics = getattr(original_error, "diag", None)
+    constraint_name = getattr(
+        diagnostics,
+        "constraint_name",
+        None,
+    )
+
+    return constraint_name == USER_EMAIL_UNIQUE_INDEX
+
+
 def _issue_token_pair(
     db: Session,
     user_id: uuid.UUID,
@@ -87,9 +104,13 @@ def register_user(
 
         return user, token_pair
 
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
-        return None
+
+        if _is_duplicate_email_error(error):
+            return None
+
+        raise
 
     except Exception:
         db.rollback()
