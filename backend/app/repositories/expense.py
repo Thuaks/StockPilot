@@ -68,6 +68,25 @@ def get_expense_by_id(
     return db.scalar(statement)
 
 
+def get_expense_by_id_for_update(
+    db: Session,
+    business_id: UUID,
+    expense_id: UUID,
+) -> Expense | None:
+    """Retrieve and lock an expense belonging to a business."""
+
+    statement = (
+        select(Expense)
+        .where(
+            Expense.id == expense_id,
+            Expense.business_id == business_id,
+        )
+        .with_for_update()
+    )
+
+    return db.scalar(statement)
+
+
 def create_expense(
     db: Session,
     business_id: UUID,

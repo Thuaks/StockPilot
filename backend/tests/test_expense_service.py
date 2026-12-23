@@ -9,6 +9,7 @@ from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.expense import Expense
 from app.models.user import User
+from app.services import expense as expense_service
 from app.services.expense import (
     ExpenseNotFoundError,
     create_expense,
@@ -642,3 +643,159 @@ def test_delete_expense_rejects_expense_from_another_business(
         )
 
     assert db_session.get(Expense, expense.id) is not None
+
+def test_create_expense_rolls_back_when_audit_logging_fails(
+    db_session,
+    create_business,
+    actor_user,
+    expense_data,
+    monkeypatch,
+):
+    business = create_business()
+
+    original_create_audit_log = expense_service.create_audit_log
+
+    def create_audit_log_with_invalid_user(**kwargs):
+        kwargs["user_id"] = uuid.uuid4()
+        return original_create_audit_log(**kwargs)
+
+    monkeypatch.setattr(
+        expense_service,
+        "create_audit_log",
+        create_audit_log_with_invalid_user,
+    )
+
+    with pytest.raises(Exception):
+        create_expense(
+            db_session,
+            business.id,
+            created_by=actor_user.id,
+            **expense_data(),
+        )
+
+    assert (
+        db_session.query(Expense)
+        .filter_by(business_id=business.id)
+        .count()
+        == 0
+    )
+
+    assert (
+        db_session.query(AuditLog)
+        .filter_by(
+            business_id=business.id,
+            action="EXPENSE_CREATED",
+        )
+        .count()
+        == 0
+    )
+
+
+def test_update_expense_rolls_back_when_audit_logging_fails(
+    db_session,
+    create_business,
+    actor_user,
+    expense_data,
+    monkeypatch,
+):
+    business = create_business()
+
+    expense = create_expense(
+        db_session,
+        business.id,
+        created_by=actor_user.id,
+        **expense_data(),
+    )
+
+    expense_id = expense.id
+    original_create_audit_log = expense_service.create_audit_log
+
+    def create_audit_log_with_invalid_user(**kwargs):
+        kwargs["user_id"] = uuid.uuid4()
+        return original_create_audit_log(**kwargs)
+
+    monkeypatch.setattr(
+        expense_service,
+        "create_audit_log",
+        create_audit_log_with_invalid_user,
+    )
+
+    with pytest.raises(Exception):
+        update_expense(
+            db_session,
+            business.id,
+            expense_id,
+            {"category": "Utilities"},
+            actor_user_id=actor_user.id,
+        )
+
+    db_session.expire_all()
+
+    persisted_expense = db_session.get(Expense, expense_id)
+
+    assert persisted_expense is not None
+    assert persisted_expense.category == "Rent"
+
+    assert (
+        db_session.query(AuditLog)
+        .filter_by(
+            entity_id=expense_id,
+            action="EXPENSE_UPDATED",
+        )
+        .count()
+        == 0
+    )
+
+
+def test_delete_expense_rolls_back_when_deletion_fails(
+    db_session,
+    create_business,
+    actor_user,
+    expense_data,
+    monkeypatch,
+):
+    business = create_business()
+
+    expense = create_expense(
+        db_session,
+        business.id,
+        created_by=actor_user.id,
+        **expense_data(),
+    )
+
+    expense_id = expense.id
+    original_delete_expense = expense_service.expense_repository.delete_expense
+
+    def delete_expense_then_fail(db, expense):
+        original_delete_expense(db, expense)
+        raise RuntimeError("Simulated deletion failure.")
+
+    monkeypatch.setattr(
+        expense_service.expense_repository,
+        "delete_expense",
+        delete_expense_then_fail,
+    )
+
+    with pytest.raises(RuntimeError, match="Simulated deletion failure"):
+        delete_expense(
+            db_session,
+            business.id,
+            expense_id,
+            actor_user_id=actor_user.id,
+        )
+
+    db_session.expire_all()
+
+    persisted_expense = db_session.get(Expense, expense_id)
+
+    assert persisted_expense is not None
+
+    assert (
+        db_session.query(AuditLog)
+        .filter_by(
+            entity_id=expense_id,
+            action="EXPENSE_DELETED",
+        )
+        .count()
+        == 0
+    )

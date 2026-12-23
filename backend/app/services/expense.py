@@ -135,13 +135,16 @@ def update_expense(
 ) -> Expense:
     """Update an expense and record its audit event."""
 
-    expense = get_expense(
-        db,
-        business_id,
-        expense_id,
-    )
-
     try:
+        expense = expense_repository.get_expense_by_id_for_update(
+            db,
+            business_id,
+            expense_id,
+        )
+
+        if expense is None:
+            raise ExpenseNotFoundError("Expense not found.")
+
         before = _expense_audit_snapshot(expense)
 
         expense = expense_repository.update_expense(
@@ -187,13 +190,16 @@ def delete_expense(
 ) -> None:
     """Delete an expense and preserve its details in the audit log."""
 
-    expense = get_expense(
-        db,
-        business_id,
-        expense_id,
-    )
-
     try:
+        expense = expense_repository.get_expense_by_id_for_update(
+            db,
+            business_id,
+            expense_id,
+        )
+
+        if expense is None:
+            raise ExpenseNotFoundError("Expense not found.")
+
         snapshot = _expense_audit_snapshot(expense)
 
         create_audit_log(
