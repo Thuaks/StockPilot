@@ -59,13 +59,21 @@ def get_current_membership(
 ) -> BusinessMembership:
     """
     Retrieve the authenticated user's active membership
-    in the requested business.
+    in an active business.
     """
 
-    statement = select(BusinessMembership).where(
-        BusinessMembership.business_id == business_id,
-        BusinessMembership.user_id == current_user.id,
-        BusinessMembership.is_active.is_(True),
+    statement = (
+        select(BusinessMembership)
+        .join(
+            Business,
+            Business.id == BusinessMembership.business_id,
+        )
+        .where(
+            BusinessMembership.business_id == business_id,
+            BusinessMembership.user_id == current_user.id,
+            BusinessMembership.is_active.is_(True),
+            Business.is_active.is_(True),
+        )
     )
 
     membership = db.scalar(statement)
