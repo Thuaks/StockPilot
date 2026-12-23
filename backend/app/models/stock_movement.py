@@ -8,14 +8,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     Text,
     Uuid,
     func,
-    ForeignKeyConstraint,
-    Index,
-    Numeric,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,9 +28,9 @@ class StockMovement(Base):
             ["business_id", "product_id"],
             ["products.business_id", "products.id"],
             name="fk_stock_movements_business_product",
-            ondelete="CASCADE",
+            ondelete="RESTRICT",
         ),
-                Index(
+        Index(
             "ix_stock_movements_business_product_date",
             "business_id",
             "product_id",
