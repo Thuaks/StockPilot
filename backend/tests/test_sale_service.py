@@ -877,6 +877,87 @@ def test_record_payment_rejects_overpayment(
     ).payment_status == "Unpaid"
 
 
+
+def test_record_payment_rolls_back_when_audit_logging_fails(
+    db_session,
+    create_business,
+    create_user,
+    create_product,
+    sale_data,
+    monkeypatch,
+):
+    business = create_business()
+    user = create_user()
+    product = create_product(business)
+
+    add_stock(
+        db_session,
+        business,
+        product,
+        Decimal("10.000"),
+    )
+
+    sale = create_sale(
+        db_session,
+        business.id,
+        user.id,
+        sale_data(product),
+    )
+
+    complete_sale(
+        db_session,
+        business.id,
+        sale.id,
+        user.id,
+    )
+
+    initial_audit_count = db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count()
+
+    import app.services.sale as sale_service
+
+    original_create_audit_log = sale_service.create_audit_log
+
+    def failing_create_audit_log(*args, **kwargs):
+        kwargs["user_id"] = uuid.uuid4()
+        return original_create_audit_log(*args, **kwargs)
+
+    monkeypatch.setattr(
+        sale_service,
+        "create_audit_log",
+        failing_create_audit_log,
+    )
+
+    with pytest.raises(IntegrityError):
+        record_payment(
+            db_session,
+            business.id,
+            sale.id,
+            {
+                "amount": Decimal("100.00"),
+                "payment_method": "Cash",
+            },
+            actor_user_id=user.id,
+        )
+
+    assert db_session.query(Payment).filter_by(
+        business_id=business.id,
+        sale_id=sale.id,
+    ).count() == 0
+
+    assert db_session.query(AuditLog).filter_by(
+        business_id=business.id,
+    ).count() == initial_audit_count
+
+    preserved_sale = get_sale(
+        db_session,
+        business.id,
+        sale.id,
+    )
+
+    assert preserved_sale.payment_status == "Unpaid"
+
 def test_payment_cannot_be_recorded_for_draft_sale(
     db_session,
     create_business,
