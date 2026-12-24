@@ -1,31 +1,63 @@
 
+import { useCallback, useState } from "react";
+import { LoaderCircle } from "lucide-react";
+
+import { useAuth } from "./context/useAuth.js";
+import Login from "./pages/Login.jsx";
+import Register from "./pages/Register.jsx";
+import BusinessSetup from "./pages/BusinessSetup.jsx";
+import Dashboard from "./Dashboard.jsx";
+
 function App() {
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
-        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-600 text-2xl font-bold text-white">
-          S
+  const {
+  loading,
+  isAuthenticated,
+} = useAuth();
+
+  const [authMode, setAuthMode] = useState("login");
+  const [selectedBusiness, setSelectedBusiness] = useState(null);
+
+  const handleBusinessSelected = useCallback((business) => {
+    setSelectedBusiness(business);
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100">
+        <div className="text-center">
+          <LoaderCircle
+            size={36}
+            className="mx-auto animate-spin text-blue-600"
+          />
+          <p className="mt-4 text-sm text-slate-500">
+            Restoring your session...
+          </p>
         </div>
-
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-          StockPilot
-        </h1>
-
-        <p className="mt-3 text-slate-600">
-          Smart inventory management and business insights.
-        </p>
-
-        <div className="mt-8 inline-flex items-center gap-2 rounded-full bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700">
-          <span className="h-2 w-2 rounded-full bg-blue-600" />
-          Frontend foundation ready
-        </div>
-
-        <p className="mt-8 text-sm text-slate-400">
-          Built for smarter business management.
-        </p>
       </div>
-    </main>
-  )
+    );
+  }
+
+  if (!isAuthenticated) {
+    return authMode === "login" ? (
+      <Login
+        onSwitchToRegister={() => setAuthMode("register")}
+      />
+    ) : (
+      <Register
+        onSwitchToLogin={() => setAuthMode("login")}
+      />
+    );
+  }
+
+  if (!selectedBusiness) {
+    return (
+      <BusinessSetup
+        onBusinessSelected={handleBusinessSelected}
+      />
+    );
+  }
+
+  return <Dashboard business={selectedBusiness} />;
 }
 
-export default App
+export default App;
