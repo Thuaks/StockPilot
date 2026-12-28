@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
-  ArrowUpRight,
   Bell,
   Boxes,
   ChartNoAxesCombined,
@@ -72,23 +71,49 @@ function getDateKey(value) {
   ].join('-')
 }
 
-// Calculate chart dates once outside the React component.
-const SALES_CHART_DATES = (() => {
-  const today = new Date()
+function getDateFromKey(key) {
+  const [year, month, day] = key.split('-').map(Number)
 
-  return Array.from({ length: 30 }, (_, index) => {
-    const date = new Date(today)
-    date.setDate(today.getDate() - (29 - index))
+  return new Date(year, month - 1, day)
+}
 
-    return {
+function getPreviousDateKey(todayKey, days) {
+  if (!todayKey) return null
+
+  const date = getDateFromKey(todayKey)
+  date.setDate(date.getDate() - days)
+
+  return getDateKey(date)
+}
+
+function buildChartDates(startKey, endKey) {
+  if (!startKey || !endKey || startKey > endKey) {
+    return []
+  }
+
+  const start = getDateFromKey(startKey)
+  const end = getDateFromKey(endKey)
+  const dates = []
+
+  for (
+    const date = new Date(start);
+    date <= end;
+    date.setDate(date.getDate() + 1)
+  ) {
+    dates.push({
       key: getDateKey(date),
       date: date.toLocaleDateString('en-KE', {
         day: 'numeric',
         month: 'short',
       }),
-    }
-  })
-})()
+    })
+  }
+
+  return dates
+}
+
+// Keep the initial date stable for the lifetime of this loaded module.
+const INITIAL_TODAY_KEY = getDateKey(new Date())
 
 function formatDate(value) {
   if (!value) return 'Unknown date'
@@ -150,18 +175,39 @@ async function fetchAllPages(endpoint, token, businessId) {
   return items
 }
 
-function SalesTooltip({ active, payload, label }) {
+function PerformanceTooltip({ active, payload, label }) {
   if (!active || !payload?.length) {
     return null
   }
 
+  const sales = payload.find((item) => item.dataKey === 'sales')
+  const expenses = payload.find((item) => item.dataKey === 'expenses')
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-lg">
-      <p className="mb-1 text-xs font-medium text-slate-500">{label}</p>
-      <p className="text-sm font-bold text-slate-900">
-        {formatKES(payload[0].value)}
-      </p>
-      <p className="mt-1 text-xs text-blue-600">Completed sales</p>
+      <p className="mb-2 text-xs font-medium text-slate-500">{label}</p>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-5">
+          <span className="flex items-center gap-2 text-xs text-slate-600">
+            <span className="h-2 w-2 rounded-full bg-blue-600" />
+            Sales
+          </span>
+          <span className="text-sm font-semibold text-slate-900">
+            {formatKES(sales?.value || 0)}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-5">
+          <span className="flex items-center gap-2 text-xs text-slate-600">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            Expenses
+          </span>
+          <span className="text-sm font-semibold text-slate-900">
+            {formatKES(expenses?.value || 0)}
+          </span>
+        </div>
+      </div>
     </div>
   )
 }
@@ -176,10 +222,21 @@ function MetricCard({ metric }) {
   }
 
   const Icon = metric.icon
-  const isWarning = metric.color === 'amber'
+  const isLowStockMetric = metric.color === 'amber'
+  const needsAttention = isLowStockMetric && Number(metric.value) > 0
+
+  const cardStyle = needsAttention
+    ? 'border-amber-200 bg-amber-50/40'
+    : 'border-slate-200 bg-white'
+
+  const supportingTextStyle = needsAttention
+    ? 'text-amber-700'
+    : isLowStockMetric
+      ? 'text-emerald-600'
+      : 'text-slate-600'
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className={`rounded-2xl border p-5 shadow-sm ${cardStyle}`}>
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium text-slate-500">{metric.title}</p>
 
@@ -188,17 +245,19 @@ function MetricCard({ metric }) {
         </div>
       </div>
 
-      <p className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+      <p className={`mt-4 text-2xl font-bold tracking-tight ${
+        needsAttention ? 'text-amber-700' : 'text-slate-900'
+      }`}>
         {metric.value}
       </p>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className={`flex items-center gap-1 text-sm font-semibold ${isWarning ? 'text-amber-600' : 'text-emerald-600'}`}>
-          {isWarning ? <AlertTriangle size={14} /> : <ArrowUpRight size={15} />}
+      <div className="mt-3">
+        <p className={`flex items-center gap-1.5 text-sm font-semibold ${supportingTextStyle}`}>
+          {needsAttention && <AlertTriangle size={14} />}
           {metric.change}
-        </span>
+        </p>
 
-        <span className="text-xs text-slate-400">{metric.note}</span>
+        <p className="mt-1 text-xs text-slate-400">{metric.note}</p>
       </div>
     </div>
   )
@@ -221,9 +280,15 @@ function Dashboard({ business }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  const [chartPeriod, setChartPeriod] = useState('30')
+  const [todayKey] = useState(INITIAL_TODAY_KEY)
+  const [customStartDate, setCustomStartDate] = useState(
+    () => getPreviousDateKey(INITIAL_TODAY_KEY, 6)
+  )
+  const [customEndDate, setCustomEndDate] = useState(INITIAL_TODAY_KEY)
+
   const hasDashboardContext = Boolean(business?.id && accessToken)
 
-  // Never display data belonging to a different selected business.
   const currentDashboardData =
     hasDashboardContext && dashboardData?.businessId === business.id
       ? dashboardData
@@ -258,6 +323,7 @@ function Dashboard({ business }) {
           expenses,
           products,
           inventory,
+          purchases,
           movements,
         ] = await Promise.all([
           fetchAllPages('/sales', accessToken, business.id),
@@ -270,7 +336,8 @@ function Dashboard({ business }) {
             token: accessToken,
             businessId: business.id,
           }),
-          apiRequest('/inventory/movements?page=1&page_size=10', {
+          fetchAllPages('/purchases', accessToken, business.id),
+          apiRequest('/inventory/movements?page=1&page_size=100', {
             token: accessToken,
             businessId: business.id,
           }),
@@ -283,6 +350,7 @@ function Dashboard({ business }) {
             expenses,
             products,
             inventory,
+            purchases,
             movements: movements.items || [],
           })
         }
@@ -398,25 +466,62 @@ function Dashboard({ business }) {
     ]
   }, [completedSales, currentDashboardData])
 
-  const salesData = useMemo(() => {
-    const dailyTotals = new Map()
+  const chartDates = useMemo(() => {
+    if (!todayKey) return []
+
+    if (chartPeriod === 'today') {
+      return buildChartDates(todayKey, todayKey)
+    }
+
+    if (chartPeriod === '7') {
+      return buildChartDates(
+        getPreviousDateKey(todayKey, 6),
+        todayKey
+      )
+    }
+
+    if (chartPeriod === '30') {
+      return buildChartDates(
+        getPreviousDateKey(todayKey, 29),
+        todayKey
+      )
+    }
+
+    return buildChartDates(customStartDate, customEndDate)
+  }, [chartPeriod, todayKey, customStartDate, customEndDate])
+
+  const chartData = useMemo(() => {
+    const dailySales = new Map()
+    const dailyExpenses = new Map()
 
     for (const sale of completedSales) {
       const key = getDateKey(sale.sale_date)
 
       if (key) {
-        dailyTotals.set(
+        dailySales.set(
           key,
-          (dailyTotals.get(key) || 0) + Number(sale.total_amount || 0)
+          (dailySales.get(key) || 0) + Number(sale.total_amount || 0)
         )
       }
     }
 
-    return SALES_CHART_DATES.map(({ key, date }) => ({
+    for (const expense of currentDashboardData?.expenses || []) {
+      const key = getDateKey(expense.expense_date)
+
+      if (key) {
+        dailyExpenses.set(
+          key,
+          (dailyExpenses.get(key) || 0) + Number(expense.amount || 0)
+        )
+      }
+    }
+
+    return chartDates.map(({ key, date }) => ({
       date,
-      amount: dailyTotals.get(key) || 0,
+      sales: dailySales.get(key) || 0,
+      expenses: dailyExpenses.get(key) || 0,
     }))
-  }, [completedSales])
+  }, [completedSales, currentDashboardData, chartDates])
 
   const inventoryOverview = useMemo(() => {
     const products = (currentDashboardData?.products || []).filter(
@@ -511,16 +616,66 @@ function Dashboard({ business }) {
       color: 'bg-amber-100 text-amber-700',
     }))
 
-    const movements = (currentDashboardData?.movements || []).map((movement) => ({
-      id: `movement-${movement.id}`,
-      title: 'Stock movement',
-      detail: `${movement.movement_type.replaceAll('_', ' ')} · Qty: ${movement.quantity}`,
-      date: movement.created_at,
-      icon: Package,
-      color: 'bg-blue-100 text-blue-700',
-    }))
+    const purchasesById = new Map(
+      (currentDashboardData?.purchases || []).map((purchase) => [
+        String(purchase.id),
+        purchase,
+      ])
+    )
 
-    return [...sales, ...expenses, ...movements]
+    const receiptGroups = new Map()
+
+    for (const movement of currentDashboardData?.movements || []) {
+      if (
+        movement.reference_type !== 'purchase' ||
+        !movement.reference_id ||
+        !movement.created_at
+      ) {
+        continue
+      }
+
+      // Receipt movements created in the same transaction share a timestamp.
+      // Including the timestamp keeps separate partial receipts distinct.
+      const groupKey = `${movement.reference_id}-${movement.created_at}`
+      const current = receiptGroups.get(groupKey) || {
+        purchaseId: String(movement.reference_id),
+        date: movement.created_at,
+        itemCount: 0,
+      }
+
+      current.itemCount += 1
+      receiptGroups.set(groupKey, current)
+    }
+
+    const purchaseReceipts = [...receiptGroups.values()].map((receipt) => {
+      const purchase = purchasesById.get(receipt.purchaseId)
+      const purchaseNumber = purchase?.purchase_number || 'Purchase'
+
+      return {
+        id: `purchase-receipt-${receipt.purchaseId}-${receipt.date}`,
+        title: 'Purchase received',
+        detail: `${purchaseNumber} · ${receipt.itemCount} stock item${receipt.itemCount === 1 ? '' : 's'} received`,
+        date: receipt.date,
+        icon: Truck,
+        color: 'bg-violet-100 text-violet-700',
+      }
+    })
+
+    const movements = (currentDashboardData?.movements || [])
+      .filter((movement) => (
+        movement.reference_type !== 'purchase' &&
+        movement.reference_type !== 'sale'
+      ))
+      .map((movement) => ({
+        id: `movement-${movement.id}`,
+        title: 'Stock movement',
+        detail: `${movement.movement_type.replaceAll('_', ' ')} · Qty: ${movement.quantity}`,
+        date: movement.created_at,
+        icon: Package,
+        color: 'bg-blue-100 text-blue-700',
+      }))
+
+    return [...sales, ...purchaseReceipts, ...expenses, ...movements]
       .sort((a, b) => new Date(b.date) - new Date(a.date))
       .slice(0, 5)
   }, [currentDashboardData])
@@ -763,31 +918,93 @@ function Dashboard({ business }) {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="font-semibold text-slate-900">
-                        Sales Overview
+                        Sales & Expenses Overview
                       </h3>
                       <p className="mt-1 text-xs text-slate-500">
-                        Completed sales over the last 30 days
+                        Daily sales and recorded expenses
                       </p>
                     </div>
 
-                    <span className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700">
-                      Last 30 days
-                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { label: 'Today', value: 'today' },
+                        { label: '7 days', value: '7' },
+                        { label: '30 days', value: '30' },
+                        { label: 'Custom', value: 'custom' },
+                      ].map((period) => (
+                        <button
+                          key={period.value}
+                          type="button"
+                          onClick={() => setChartPeriod(period.value)}
+                          className={`rounded-lg px-3 py-2 text-xs font-medium transition ${
+                            chartPeriod === period.value
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {period.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="mt-6 h-64 w-full">
+                  {chartPeriod === 'custom' && (
+                    <div className="mt-4 flex flex-wrap items-end gap-3">
+                      <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                        Start date
+                        <input
+                          type="date"
+                          value={customStartDate}
+                          max={customEndDate}
+                          onChange={(event) => setCustomStartDate(event.target.value)}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                        End date
+                        <input
+                          type="date"
+                          value={customEndDate}
+                          min={customStartDate}
+                          max={todayKey}
+                          onChange={(event) => setCustomEndDate(event.target.value)}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-wrap items-center gap-5">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                      <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
+                      Sales
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                      <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                      Expenses
+                    </div>
+                  </div>
+
+                  <div className="mt-4 h-64 w-full">
                     {isLoading ? (
                       <div className="h-full animate-pulse rounded-xl bg-slate-50" />
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart
-                          data={salesData}
+                          data={chartData}
                           margin={{ top: 12, right: 12, left: 0, bottom: 0 }}
                         >
                           <defs>
                             <linearGradient id="salesGradient" x1="0" y1="0" x2="0" y2="1">
                               <stop offset="0%" stopColor="#2563eb" stopOpacity={0.22} />
                               <stop offset="95%" stopColor="#2563eb" stopOpacity={0.01} />
+                            </linearGradient>
+
+                            <linearGradient id="expensesGradient" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.2} />
+                              <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.01} />
                             </linearGradient>
                           </defs>
 
@@ -816,7 +1033,7 @@ function Dashboard({ business }) {
                           />
 
                           <Tooltip
-                            content={<SalesTooltip />}
+                            content={<PerformanceTooltip />}
                             cursor={{
                               stroke: '#94a3b8',
                               strokeDasharray: '4 4',
@@ -825,13 +1042,28 @@ function Dashboard({ business }) {
 
                           <Area
                             type="monotone"
-                            dataKey="amount"
+                            dataKey="sales"
                             stroke="#2563eb"
                             strokeWidth={2.5}
                             fill="url(#salesGradient)"
                             activeDot={{
                               r: 5,
                               fill: '#2563eb',
+                              stroke: '#ffffff',
+                              strokeWidth: 2,
+                            }}
+                            dot={false}
+                          />
+
+                          <Area
+                            type="monotone"
+                            dataKey="expenses"
+                            stroke="#f59e0b"
+                            strokeWidth={2.5}
+                            fill="url(#expensesGradient)"
+                            activeDot={{
+                              r: 5,
+                              fill: '#f59e0b',
                               stroke: '#ffffff',
                               strokeWidth: 2,
                             }}
@@ -901,7 +1133,7 @@ function Dashboard({ business }) {
                       Recent Activity
                     </h3>
                     <p className="mt-1 text-xs text-slate-500">
-                      Latest sales, expenses and stock movements
+                      Latest sales, purchases, expenses and stock movements
                     </p>
                   </div>
 
@@ -1000,7 +1232,7 @@ function Dashboard({ business }) {
                 </div>
               </section>
             </>
-                    ) : activePage === 'Products' ? (
+          ) : activePage === 'Products' ? (
             <Products business={business} />
           ) : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
