@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
-  Bell,
   Boxes,
   ChartNoAxesCombined,
   ChevronDown,
@@ -28,6 +27,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import NotificationBell from './components/NotificationBell.jsx'
 import Products from './pages/Products.jsx'
 import { useAuth } from './context/useAuth.js'
 import { apiRequest } from './lib/api'
@@ -848,14 +848,15 @@ function Dashboard({ business }) {
               />
             </div>
 
-            <div className="hidden h-9 w-px bg-slate-200 sm:block" />
+            {hasDashboardContext && (
+              <NotificationBell
+                key={business.id}
+                businessId={business.id}
+                accessToken={accessToken}
+              />
+            )}
 
-            <button
-              aria-label="Notifications"
-              className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100"
-            >
-              <Bell size={20} strokeWidth={1.8} />
-            </button>
+            <div className="hidden h-9 w-px bg-slate-200 sm:block" />
 
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-semibold text-blue-700">
               {initials}
