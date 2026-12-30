@@ -1,3 +1,4 @@
+
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from app.repositories import stock_movement as movement_repository
 from app.schemas.inventory import StockMovementResponse
 from app.schemas.pagination import PaginatedResponse
 from app.services.audit import create_audit_log
+from app.services.notification import sync_stock_notification
 
 
 CENT = Decimal("0.01")
@@ -215,6 +217,13 @@ def _perform_stock_movement(
     inventory.average_cost = new_average_cost
 
     db.flush()
+
+    sync_stock_notification(
+        db=db,
+        business_id=business_id,
+        product=product,
+        quantity=new_quantity,
+    )
 
     movement = movement_repository.create_stock_movement(
         db=db,

@@ -2,13 +2,19 @@
 from decimal import Decimal
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.inventory import Inventory
 from app.models.product import Product
 from app.repositories import category as category_repository
 from app.repositories import product as product_repository
 from app.services.audit import create_audit_log
+from app.services.notification import (
+    resolve_active_stock_notification,
+    sync_stock_notification,
+)
 
 
 PRODUCT_SKU_CONSTRAINT = "uq_products_business_sku"
@@ -61,6 +67,31 @@ def _audit_value(value):
         return str(value)
 
     return value
+
+
+def _get_locked_product(
+    db: Session,
+    business_id: UUID,
+    product_id: UUID,
+) -> Product:
+    """Retrieve and lock an active product within a business."""
+
+    statement = (
+        select(Product)
+        .where(
+            Product.id == product_id,
+            Product.business_id == business_id,
+            Product.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+
+    product = db.scalar(statement)
+
+    if product is None:
+        raise ProductNotFoundError("Product not found.")
+
+    return product
 
 
 def get_products(
@@ -199,7 +230,7 @@ def update_product(
 ) -> Product:
     """Update a product and record its changes."""
 
-    product = get_product(
+    product = _get_locked_product(
         db,
         business_id,
         product_id,
@@ -247,6 +278,27 @@ def update_product(
             update_data,
         )
 
+        if "reorder_level" in update_data:
+            inventory_statement = select(Inventory).where(
+                Inventory.business_id == business_id,
+                Inventory.product_id == product.id,
+            )
+
+            inventory = db.scalar(inventory_statement)
+
+            quantity = (
+                inventory.quantity_on_hand
+                if inventory is not None
+                else Decimal("0.000")
+            )
+
+            sync_stock_notification(
+                db=db,
+                business_id=business_id,
+                product=product,
+                quantity=quantity,
+            )
+
         create_audit_log(
             db=db,
             user_id=actor_user_id,
@@ -292,7 +344,7 @@ def deactivate_product(
 ) -> Product:
     """Deactivate a product and record the action."""
 
-    product = get_product(
+    product = _get_locked_product(
         db,
         business_id,
         product_id,
@@ -302,6 +354,12 @@ def deactivate_product(
         product = product_repository.deactivate_product(
             db,
             product,
+        )
+
+        resolve_active_stock_notification(
+            db=db,
+            business_id=business_id,
+            product_id=product.id,
         )
 
         create_audit_log(

@@ -16,6 +16,7 @@ from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 from app.models.expense import Expense
 from app.models.audit_log import AuditLog
+from app.models.notification import Notification, NotificationRead
 
 __all__ = [
     "Business",
@@ -35,4 +36,6 @@ __all__ = [
     "PurchaseItem",
     "Expense",
     "AuditLog",
+    "Notification",
+    "NotificationRead",
 ]
